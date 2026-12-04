@@ -10,7 +10,14 @@ Find earlier clipboard items, paste several items in order, and move Finder file
 
 Free to use, with publicly available source code. Requires macOS 14 or later.
 
-[Download the latest release](https://github.com/Poole33/own-clip/releases/latest) · [Interactive demo (Chinese)](https://poole33.github.io/) · [User guide (Chinese)](docs/usage.md) · [Developer guide (Chinese)](docs/development.md) · [简体中文](README.md)
+![macOS](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple)
+![Swift](https://img.shields.io/badge/Swift-Native-F05138?style=flat-square&logo=swift&logoColor=white)
+![Dependencies](https://img.shields.io/badge/Dependencies-0-307A59?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/Poole33/own-clip?style=flat-square)](https://github.com/Poole33/own-clip/releases/latest)
+
+[Download the latest release](https://github.com/Poole33/own-clip/releases/latest) · [Interactive demo (Chinese)](https://poole33.github.io/) · [简体中文](README.md)
+
+[Installation](#installation) · [Features](#features) · [Design principles](#design-principles) · [User guide (Chinese)](docs/usage.md) · [Developer guide (Chinese)](docs/development.md)
 
 </div>
 

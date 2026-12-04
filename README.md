@@ -10,7 +10,14 @@
 
 免费使用，源码公开。支持 macOS 14 或更高版本。
 
-[下载最新版本](https://github.com/Poole33/own-clip/releases/latest) · [官网演示](https://poole33.github.io/) · [使用指南](docs/usage.md) · [开发指南](docs/development.md) · [English](README.en.md)
+![macOS](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple)
+![Swift](https://img.shields.io/badge/Swift-Native-F05138?style=flat-square&logo=swift&logoColor=white)
+![Dependencies](https://img.shields.io/badge/Dependencies-0-307A59?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/Poole33/own-clip?style=flat-square)](https://github.com/Poole33/own-clip/releases/latest)
+
+[下载最新版本](https://github.com/Poole33/own-clip/releases/latest) · [官网演示](https://poole33.github.io/) · [English](README.en.md)
+
+[安装](#安装) · [功能](#功能) · [设计理念](#设计理念) · [使用指南](docs/usage.md) · [开发指南](docs/development.md)
 
 </div>
 

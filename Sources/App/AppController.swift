@@ -13,6 +13,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @Published private(set) var historyPresentation = 0
     @Published private(set) var historyFocusRequest = 0
     @Published private(set) var stack = PasteStack()
+    @Published private(set) var stackPlainText: Bool
     @Published private(set) var collecting = false
     @Published private(set) var language = AppText.language
     @Published private(set) var interfaceLanguage = AppText.resolvedLanguage
@@ -61,7 +62,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     private var settingsWindow: NSWindow? { windows.settingsWindow }
     private var trackingStatusMenu: Bool { menuBar.isTracking }
 
-    private let preferences = UserDefaults.standard
+    private static let stackPlainTextPreferenceKey = "sequentialPastePlainText"
+    private let preferences: UserDefaults
     private let contextKeys = ContextKeys()
     private let previewCache = PreviewCache()
     private let loginItem = SMAppService.mainApp
@@ -76,10 +78,16 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     private var windowObserver: NSObjectProtocol?
     private var lastApplication: NSRunningApplication?
     private var historyTarget: NSRunningApplication?
-    private var queuedPastes: [(target: pid_t, fallback: KeyBinding)] = []
+    private var queuedPastes: [(target: pid_t, fallback: KeyBinding, plainText: Bool)] = []
     private var pasteScheduled = false
     private var pasteRestartPromptPending = false
     private var lastHotKey: (ShortcutAction, TimeInterval)?
+
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        stackPlainText = preferences.object(forKey: Self.stackPlainTextPreferenceKey) as? Bool ?? true
+        super.init()
+    }
 
     var filtered: [ClipSummary] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -309,6 +317,11 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func setStackPasteMode(_ mode: StackPasteMode) { stack.setMode(mode) }
+
+    func setStackPlainText(_ enabled: Bool) {
+        stackPlainText = enabled
+        preferences.set(enabled, forKey: Self.stackPlainTextPreferenceKey)
+    }
 
     func reverseStack() { stack.reverse() }
 
@@ -670,7 +683,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func enqueuePaste(to target: pid_t, fallback: KeyBinding) {
-        queuedPastes.append((target, fallback))
+        queuedPastes.append((target, fallback, stackPlainText))
         if !pasteScheduled { performQueuedPaste() }
     }
 
@@ -694,7 +707,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             if directPaste { _ = ContextKeys.send(request.fallback, to: request.target, directlyToProcess: true) }
             return
         }
-        guard write(entry.clip, plainText: false) else { return }
+        let plainText = request.plainText && entry.clip.kind.canPasteAsText
+        guard write(entry.clip, plainText: plainText) else { return }
         if directPaste {
             // The floating panel can be the key window even while the target app is frontmost.
             guard ContextKeys.send(.systemPaste, to: request.target, directlyToProcess: true) else {

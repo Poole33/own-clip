@@ -95,6 +95,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throw
 
         try testHistory(at: work.appendingPathComponent("History"), text: text, image: image)
         try testPasteStack(text.summary(source: "Test"))
+        try testStackPlainTextPreference()
         try testLanguages(text: text, image: image)
         try testShortcuts()
         try testMenuShortcuts()

@@ -199,6 +199,7 @@ enum AppText {
         "循环使用": "Loop",
         "反转顺序": "Reverse order",
         "粘贴下一条": "Paste next",
+        "去掉文字格式，图片、视频和文件按原样粘贴。": "Paste text without formatting. Images, videos, and files paste in their original format.",
         "复制下一条": "Copy next",
         "取出下一条": "Take next",
         "复制或剪切多条内容，按顺序逐条粘贴": "Copy or cut multiple items, then paste them in order",
@@ -247,6 +248,7 @@ enum AppText {
         static var loop: String { text("循环使用") }
         static var reverse: String { text("反转顺序") }
         static var pasteNext: String { text("粘贴下一条") }
+        static var plainTextHelp: String { text("去掉文字格式，图片、视频和文件按原样粘贴。") }
         static var copyNext: String { text("复制下一条") }
         static var takeNext: String { text("取出下一条") }
         static var empty: String { text("复制或剪切多条内容，按顺序逐条粘贴") }

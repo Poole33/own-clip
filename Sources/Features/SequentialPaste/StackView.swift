@@ -7,9 +7,11 @@ struct StackView: View {
         VStack(spacing: 0) {
             ToolbarGlassGroup {
                 HStack(spacing: 8) {
-                    PanelDragHandle(help: AppText.SequentialPaste.drag)
-                    Text(AppText.SequentialPaste.name).font(.system(size: 14, weight: .semibold)).fixedSize()
-                    Spacer()
+                    HStack(spacing: 8) {
+                        PanelDragHandle(help: AppText.SequentialPaste.drag)
+                        Text(AppText.SequentialPaste.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Picker(AppText.SequentialPaste.mode, selection: Binding(get: { model.stack.mode }, set: model.setStackPasteMode)) {
                         Text(AppText.SequentialPaste.consume).tag(StackPasteMode.pop)
                         Text(AppText.SequentialPaste.loop).tag(StackPasteMode.loop)
@@ -18,10 +20,14 @@ struct StackView: View {
                     .pickerStyle(.segmented)
                     .controlSize(.small)
                     .frame(width: 170)
-                    Text(AppText.format("%@ 条", model.stack.entries.count)).font(.caption).foregroundStyle(.secondary)
-                    IconControl(symbol: "arrow.up.arrow.down", label: AppText.SequentialPaste.reverse) { model.reverseStack() }
-                        .disabled(model.stack.entries.count < 2)
-                    IconControl(symbol: "xmark", label: AppText.SequentialPaste.close) { model.closeStack() }
+                    HStack(spacing: 8) {
+                        Text(AppText.format("%@ 条", model.stack.entries.count))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        IconControl(symbol: "arrow.up.arrow.down", label: AppText.SequentialPaste.reverse) { model.reverseStack() }
+                            .disabled(model.stack.entries.count < 2)
+                        IconControl(symbol: "xmark", label: AppText.SequentialPaste.close) { model.closeStack() }
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .padding(.horizontal, 12)
@@ -97,6 +103,10 @@ struct StackView: View {
                     Button(AppText.text("启用自动粘贴")) { model.requestPasteAccess() }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
                 }
                 Spacer()
+                Toggle(AppText.text("纯文本"), isOn: Binding(get: { model.stackPlainText }, set: model.setStackPlainText))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .help(AppText.SequentialPaste.plainTextHelp)
                 Button(nextButtonTitle) { model.pasteNextFromPanel() }
                     .disabled(model.stack.isEmpty)
             }

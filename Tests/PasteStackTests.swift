@@ -31,4 +31,21 @@ extension SmokeTests {
         stack.finishPaste(start)
         try check(stack.isEmpty, "Switching back to pop mode did not consume the retained entry")
     }
+
+    static func testStackPlainTextPreference() throws {
+        let suite = "OwnClip-StackPlainTextTests-" + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+
+        let original = AppController(preferences: preferences)
+        try check(original.stackPlainText, "Sequential paste did not default to plain text")
+        original.setStackPlainText(false)
+        original.closeStack()
+        try check(!original.stackPlainText, "Closing the stack reset the plain-text choice")
+
+        let reopened = AppController(preferences: UserDefaults(suiteName: suite)!)
+        try check(!reopened.stackPlainText, "The saved off state was lost after relaunch")
+        reopened.setStackPlainText(true)
+        try check(AppController(preferences: preferences).stackPlainText, "The saved on state was lost after relaunch")
+    }
 }

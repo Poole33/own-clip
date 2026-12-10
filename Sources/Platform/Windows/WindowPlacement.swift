@@ -1,6 +1,14 @@
 import CoreGraphics
 
 struct WindowPlacement {
+    static func alignedPanelHeight(_ preferred: CGFloat, maximum: CGFloat, backingScale: CGFloat) -> CGFloat {
+        // An even backing-pixel height avoids a one-pixel snap at the end of AppKit's opening animation.
+        let pixelPair = 2 / backingScale
+        let fitted = (preferred / pixelPair).rounded(.up) * pixelPair
+        let limit = (maximum / pixelPair).rounded(.down) * pixelPair
+        return min(fitted, limit)
+    }
+
     static func frame(size: CGSize, in area: CGRect, offset: [Double]? = nil) -> CGRect {
         let origin: CGPoint
         if let offset, offset.count == 2, offset.allSatisfy(\.isFinite) {

@@ -28,6 +28,14 @@ extension SmokeTests {
     }
 
     static func testWindowPlacement() throws {
+        let stripHeight = HistoryStripLayout.panelHeight
+        try check(WindowPlacement.alignedPanelHeight(stripHeight, maximum: 400, backingScale: 1) == 284,
+                  "The history strip did not round up to an even pixel height on a 1× display")
+        try check(WindowPlacement.alignedPanelHeight(stripHeight, maximum: 400, backingScale: 2) == stripHeight,
+                  "The history strip grew on a display where its pixel height was already even")
+        try check(WindowPlacement.alignedPanelHeight(stripHeight, maximum: 241.5, backingScale: 1) == 240,
+                  "An aligned panel exceeded the available height")
+
         let display = CGRect(x: -1600, y: 40, width: 1600, height: 920)
         let size = CGSize(width: 510, height: 470)
         let dragged = CGPoint(x: -1370, y: 340)

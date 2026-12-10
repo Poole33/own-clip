@@ -83,7 +83,7 @@ struct StackView: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(PanelBackground())
+        .modifier(PanelBackground(usesWindowMaterial: true))
         .environment(\.locale, AppText.locale)
     }
 

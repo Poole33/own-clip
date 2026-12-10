@@ -102,10 +102,14 @@ final class WindowCoordinator {
         switch layout {
         case .strip:
             let bounds = screen.frame
-            let height = min(HistoryStripLayout.panelHeight, area.height * 0.48)
+            let height = WindowPlacement.alignedPanelHeight(HistoryStripLayout.panelHeight,
+                                                            maximum: area.height * 0.48,
+                                                            backingScale: screen.backingScaleFactor)
             panel.setFrame(NSRect(x: bounds.minX, y: area.minY, width: bounds.width, height: height), display: true)
         case .list:
-            let size = NSSize(width: min(510, max(area.width - 32, 300)), height: min(470, area.height - 32))
+            let height = WindowPlacement.alignedPanelHeight(470, maximum: area.height - 32,
+                                                            backingScale: screen.backingScaleFactor)
+            let size = NSSize(width: min(510, max(area.width - 32, 300)), height: height)
             let offset = displayKey(screen).flatMap { listPositions[$0] }
             panel.setFrame(WindowPlacement.frame(size: size, in: area, offset: offset), display: true)
         }
@@ -136,7 +140,7 @@ final class WindowCoordinator {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             panel.isMovable = true
             panel.isMovableByWindowBackground = true
-            panel.contentView = NSHostingView(rootView: StackView(model: model))
+            panel.contentView = PanelStyle.makeRoundedContentView(rootView: StackView(model: model))
             stackPanel = panel
             stackMoveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification,
                                                                        object: panel, queue: .main) { [weak self] _ in
@@ -153,7 +157,9 @@ final class WindowCoordinator {
         placingStack = true
         defer { placingStack = false }
         let area = screen.visibleFrame
-        let size = NSSize(width: min(interfaceLanguage == .english ? 560 : 440, area.width - 32), height: min(339, area.height - 32))
+        let height = WindowPlacement.alignedPanelHeight(340, maximum: area.height - 32,
+                                                        backingScale: screen.backingScaleFactor)
+        let size = NSSize(width: min(interfaceLanguage == .english ? 560 : 440, area.width - 32), height: height)
         let offset = displayKey(screen).flatMap { stackPositions[$0] }
         panel.setFrame(WindowPlacement.stackFrame(size: size, in: area, offset: offset), display: true)
     }

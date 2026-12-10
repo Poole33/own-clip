@@ -1,5 +1,7 @@
 import AppKit
+#if DEBUG
 import OSLog
+#endif
 import SwiftUI
 
 /// Creates native windows and owns their placement, focus diagnostics and observers.
@@ -8,7 +10,9 @@ final class WindowCoordinator {
     private(set) var stackPanel: ClipPanel?
     private var settingsWindowController: NSWindowController?
     var settingsWindow: NSWindow? { settingsWindowController?.window }
+    #if DEBUG
     var isTrackingMenu: () -> Bool = { false }
+    #endif
 
     private let preferences: UserDefaults
     private var layout: HistoryLayout = .strip
@@ -18,10 +22,12 @@ final class WindowCoordinator {
     private var placingStack = false
     private var historyMoveObserver: NSObjectProtocol?
     private var stackMoveObserver: NSObjectProtocol?
+    #if DEBUG
     private var focusObservers: [NSObjectProtocol] = []
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     private let settingsFocusLogger = Logger(subsystem: "local.ownclip.OwnClip", category: "SettingsFocus")
     private var settingsFocusDiagnosticsID = 0
+    #endif
     private var settingsFocusRequested = false
     private var pasteFeedbackPanel: ClipPanel?
     private var dismissPasteFeedback: DispatchWorkItem?
@@ -32,6 +38,7 @@ final class WindowCoordinator {
         stackPositions = preferences.dictionary(forKey: "sequentialPastePositions") as? [String: [Double]] ?? [:]
     }
 
+    #if DEBUG
     func startObservingFocus() {
         stopObservingFocus()
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
@@ -49,10 +56,13 @@ final class WindowCoordinator {
         for observer in focusObservers { NotificationCenter.default.removeObserver(observer) }
         focusObservers.removeAll()
     }
+    #endif
 
     func stopObserving() {
         cancelSettingsFocus()
+        #if DEBUG
         stopObservingFocus()
+        #endif
         if let historyMoveObserver { NotificationCenter.default.removeObserver(historyMoveObserver) }
         if let stackMoveObserver { NotificationCenter.default.removeObserver(stackMoveObserver) }
         historyMoveObserver = nil
@@ -102,10 +112,8 @@ final class WindowCoordinator {
     }
 
     private func rememberListPosition() {
-        guard layout == .list, !placingHistory, let panel = historyPanel, panel.isVisible,
-              let screen = panel.screen, let key = displayKey(screen) else { return }
-        let area = screen.visibleFrame
-        listPositions[key] = [panel.frame.minX - area.minX, panel.frame.minY - area.minY]
+        guard layout == .list, !placingHistory, let (key, offset) = position(of: historyPanel) else { return }
+        listPositions[key] = offset
         preferences.set(listPositions, forKey: "historyListPositions")
     }
 
@@ -151,16 +159,22 @@ final class WindowCoordinator {
     }
 
     private func rememberStackPosition() {
-        guard !placingStack, let panel = stackPanel, panel.isVisible,
-              let screen = panel.screen, let key = displayKey(screen) else { return }
-        let area = screen.visibleFrame
-        stackPositions[key] = [panel.frame.minX - area.minX, panel.frame.minY - area.minY]
+        guard !placingStack, let (key, offset) = position(of: stackPanel) else { return }
+        stackPositions[key] = offset
         preferences.set(stackPositions, forKey: "sequentialPastePositions")
     }
 
+    private func position(of panel: NSPanel?) -> (String, [Double])? {
+        guard let panel, panel.isVisible, let screen = panel.screen, let key = displayKey(screen) else { return nil }
+        let area = screen.visibleFrame
+        return (key, [panel.frame.minX - area.minX, panel.frame.minY - area.minY])
+    }
+
     func showSettings(model: AppController, on screen: NSScreen?) {
+        #if DEBUG
         settingsFocusDiagnosticsID += 1
         recordSettingsFocus("settings.open.begin")
+        #endif
         let window: NSWindow
         if let existing = settingsWindow {
             window = existing
@@ -190,16 +204,23 @@ final class WindowCoordinator {
                                                                  above: coveredStrip).origin)
         }
         window.level = historyPanel?.isVisible == true ? .floating : .normal
+        #if DEBUG
         recordSettingsFocus("settings.open.beforePresentation")
+        #endif
         // This is an explicit user request to edit settings. Cooperative activate()
         // can leave an accessory app inactive while another app owns activation.
         NSApp.activate(ignoringOtherApps: true)
+        #if DEBUG
         recordSettingsFocus("settings.open.afterActivate")
+        #endif
         settingsWindowController?.showWindow(nil)
         window.makeKeyAndOrderFront(nil)
+        #if DEBUG
         recordSettingsFocus("settings.open.afterShowWindow")
+        #endif
         window.orderFrontRegardless()
         focusSettingsAfterActivation()
+        #if DEBUG
         recordSettingsFocus("settings.open.afterOrderFront")
         let request = settingsFocusDiagnosticsID
         for delay in [0.05, 0.25, 1.0] {
@@ -208,6 +229,7 @@ final class WindowCoordinator {
                 recordSettingsFocus("settings.open.after\(delay)s")
             }
         }
+        #endif
     }
 
     func focusSettingsAfterActivation() {
@@ -217,13 +239,16 @@ final class WindowCoordinator {
         // Activation is asynchronous. Finish the focus handoff only for this
         // presentation, preserving any permission or confirmation sheet.
         (window.attachedSheet ?? window).makeKeyAndOrderFront(nil)
+        #if DEBUG
         recordSettingsFocus("settings.open.focusAfterActivation")
+        #endif
     }
 
     func cancelSettingsFocus() {
         settingsFocusRequested = false
     }
 
+    #if DEBUG
     func recordSettingsFocus(_ phase: String) {
         // Temporary diagnostics: record lifecycle state only, never clipboard or typed text.
         let window = settingsWindow
@@ -243,6 +268,7 @@ final class WindowCoordinator {
             + " eventWindow=\(event?.windowNumber ?? -1)"
         settingsFocusLogger.notice("\(state, privacy: .public)")
     }
+    #endif
 
     private func makePanel() -> ClipPanel {
         let panel = ClipPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),

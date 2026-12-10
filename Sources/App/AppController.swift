@@ -81,6 +81,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     private var queuedPastes: [(target: pid_t, fallback: KeyBinding, plainText: Bool)] = []
     private var pasteScheduled = false
     private var pasteRestartPromptPending = false
+    private var showingUpdateAlert = false
     private var lastHotKey: (ShortcutAction, TimeInterval)?
 
     init(preferences: UserDefaults = .standard) {
@@ -132,9 +133,11 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                                               object: nil, queue: .main) { [weak self] event in
             guard let self else { return }
+            #if DEBUG
             if settingsWindow?.isVisible == true {
                 recordSettingsFocus("workspace.didActivateApplication")
             }
+            #endif
             if !trackingStatusMenu, let previous = historyTarget, let front = frontApplication(),
                front.processIdentifier != previous.processIdentifier, front.bundleIdentifier != "com.apple.controlcenter" {
                 hideHistory()
@@ -149,12 +152,16 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                   object: nil, queue: .main) { [weak self] event in
             guard let self, event.object as? NSWindow === settingsWindow else { return }
+            #if DEBUG
             recordSettingsFocus("settings.willClose")
+            #endif
             windows.cancelSettingsFocus()
             recording = nil
             DispatchQueue.main.async { [weak self] in self?.restoreHistoryFocus() }
         }
+        #if DEBUG
         windows.startObservingFocus()
+        #endif
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
@@ -167,6 +174,10 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                 else { showSettings() }
                 showPasteAccessOnboarding()
             }
+        }
+        UpdateInstaller.markStartupReady()
+        if CommandLine.arguments.contains(UpdateInstaller.rollbackArgument) {
+            DispatchQueue.main.async { [weak self] in self?.showUpdateFailure(UpdateError.install) { self?.checkForUpdates() } }
         }
         updates.check()
     }
@@ -188,14 +199,18 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         guard pollTimer != nil else { return }
         windows.focusSettingsAfterActivation()
         refreshLanguage()
+        #if DEBUG
         recordSettingsFocus("application.didBecomeActive")
+        #endif
         permissions.reviewPasteAccess()
         refreshLoginItemStatus()
     }
 
     func applicationDidResignActive(_ notification: Notification) {
         windows.cancelSettingsFocus()
+        #if DEBUG
         recordSettingsFocus("application.didResignActive")
+        #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -228,18 +243,40 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         finderMoves.beforeCopy = { [weak self] in self?.pollClipboard() }
         finderMoves.onCapture = { [weak self] payload in self?.save(payload) }
         finderMoves.onStatus = { [weak menuBar] message in menuBar?.showStatus(message) }
+        #if DEBUG
         windows.isTrackingMenu = { [weak menuBar] in menuBar?.isTracking == true }
+        #endif
         menuBar.onShowHistory = { [weak self] in self?.showHistory() }
         menuBar.onShowStack = { [weak self] in self?.showStack() }
         menuBar.onShowSettings = { [weak self] in self?.showSettingsFromStatusMenu() }
+        menuBar.onCheckForUpdates = { [weak self] in
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in self?.checkForUpdates() }
+        }
+        updates.onCheckResult = { [weak self] result in self?.showUpdateResult(result) }
+        updates.onManualDownload = { NSWorkspace.shared.open($0) }
+        updates.onReadyToQuit = {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
+        }
+        updates.onInstallFailure = { [weak self] release, error in
+            if (error as? UpdateError) == .destination {
+                self?.showUpdateAlert(title: AppText.text("更新失败"), message: error.localizedDescription,
+                                      primary: AppText.text("前往下载"), style: .warning) {
+                    NSWorkspace.shared.open(release.page)
+                }
+            } else {
+                self?.showUpdateFailure(error) { self?.beginUpdate(release) }
+            }
+        }
         menuBar.onCloseWindow = { [weak self] in _ = self?.closeWindow(NSApp.keyWindow) }
         menuBar.onVisibilityChange = { [weak self] visible in
             guard let self, menuBarIconVisible != visible else { return }
             menuBarIconVisible = visible
         }
+        #if DEBUG
         menuBar.onTrackingChange = { [weak self] tracking in
             self?.recordSettingsFocus(tracking ? "menu.willOpen" : "menu.didClose")
         }
+        #endif
     }
 
     private func globalAction(_ action: ShortcutAction) {
@@ -340,12 +377,77 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func showSettingsFromStatusMenu() {
+        #if DEBUG
         recordSettingsFocus("menu.settingsAction")
+        #endif
         let screen = screenUnderPointer()
         // Wait until AppKit leaves menu tracking before ordering the window.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            #if DEBUG
             self?.recordSettingsFocus("menu.settingsAction.deferred")
+            #endif
             self?.openSettings(on: screen)
+        }
+    }
+
+    func checkForUpdates() {
+        guard !showingUpdateAlert else { return }
+        switch updates.state {
+        case .idle, .checking:
+            updates.check(manual: true)
+        case .downloading, .verifying, .installing:
+            showSettings()
+        }
+    }
+
+    private func showUpdateResult(_ result: Result<UpdateRelease?, Error>) {
+        switch result {
+        case .success(let release?):
+            showUpdateAlert(
+                title: AppText.text("发现新版本"),
+                message: AppText.format("当前版本 %@\n最新版本 %@", updates.currentVersion, release.version),
+                primary: AppText.text("更新")
+            ) { [weak self] in self?.beginUpdate(release) }
+        case .success(nil):
+            showUpdateAlert(
+                title: AppText.text("已是最新版本"),
+                message: AppText.format("OwnClip v%@ 已是当前最新版本。", updates.currentVersion),
+                primary: AppText.text("确认")
+            )
+        case .failure(let error):
+            showUpdateFailure(error) { [weak self] in self?.checkForUpdates() }
+        }
+    }
+
+    private func beginUpdate(_ release: UpdateRelease) {
+        updates.install(release)
+        if updates.state != .idle, settingsWindow?.isVisible != true { showSettings() }
+    }
+
+    private func showUpdateFailure(_ error: Error, retry: @escaping () -> Void) {
+        showUpdateAlert(title: AppText.text("更新失败"), message: error.localizedDescription,
+                        primary: AppText.text("重试"), style: .warning, action: retry)
+    }
+
+    private func showUpdateAlert(title: String, message: String, primary: String,
+                                 style: NSAlert.Style = .informational, action: (() -> Void)? = nil) {
+        guard !showingUpdateAlert else { return }
+        showingUpdateAlert = true
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: primary)
+        if action != nil { alert.addButton(withTitle: AppText.text("取消")).keyEquivalent = "\u{1b}" }
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            self?.showingUpdateAlert = false
+            if response == .alertFirstButtonReturn { action?() }
+        }
+        if let window = settingsWindow, window.isVisible, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            finish(alert.runModal())
         }
     }
 
@@ -364,7 +466,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if settingsTab == .general { updates.check() }
     }
 
+    #if DEBUG
     private func recordSettingsFocus(_ phase: String) { windows.recordSettingsFocus(phase) }
+    #endif
 
     private func restoreHistoryFocus() {
         let foreground = frontApplication()

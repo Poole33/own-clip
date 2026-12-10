@@ -14,23 +14,37 @@ enum AppLaunch {
         if arguments.dropFirst() == [permissionCheckArgument] {
             exit(CGPreflightPostEventAccess() ? 0 : 1)
         }
+        if arguments.count == 5, arguments[1] == UpdateInstaller.updateArgument,
+           let pid = pid_t(arguments[2]), pid > 0, let id = UUID(uuidString: arguments[3]) {
+            let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
+            exit(UpdateInstaller.run(target: target, oldPID: pid, id: id, version: arguments[4]) ? 0 : 1)
+        }
         guard arguments.count == 3, arguments[1] == relaunchArgument,
               let pid = pid_t(arguments[2]), pid > 0 else { return }
 
-        let deadline = ProcessInfo.processInfo.systemUptime + 6
-        while kill(pid, 0) == 0 {
-            guard ProcessInfo.processInfo.systemUptime < deadline else { exit(1) }
+        guard waitForExit(pid, timeout: 6) else { exit(1) }
+        exit(openApp(at: Bundle.main.bundleURL, arguments: [reopenedArgument]) ? 0 : 1)
+    }
+
+    static func waitForExit(_ pid: pid_t, timeout: TimeInterval) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while kill(pid, 0) == 0 || errno == EPERM {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
             Thread.sleep(forTimeInterval: 0.05)
         }
+        return true
+    }
+
+    static func openApp(at url: URL, arguments: [String]) -> Bool {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = ["-n", "-a", Bundle.main.bundleURL.path, "--args", reopenedArgument]
+        open.arguments = ["-n", "-a", url.path, "--args"] + arguments
         do {
             try open.run()
             open.waitUntilExit()
-            exit(open.terminationStatus)
+            return open.terminationStatus == 0
         } catch {
-            exit(1)
+            return false
         }
     }
 
@@ -51,10 +65,18 @@ enum AppLaunch {
     }
 
     static func scheduleRelaunch() throws {
+        try launchHelper([relaunchArgument, String(ProcessInfo.processInfo.processIdentifier)])
+    }
+
+    static func scheduleUpdate(id: UUID, version: String) throws {
+        try launchHelper([UpdateInstaller.updateArgument, String(ProcessInfo.processInfo.processIdentifier), id.uuidString, version])
+    }
+
+    private static func launchHelper(_ arguments: [String]) throws {
         guard let executable = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
         let helper = Process()
         helper.executableURL = executable
-        helper.arguments = [relaunchArgument, String(ProcessInfo.processInfo.processIdentifier)]
+        helper.arguments = arguments
         try helper.run()
     }
 }

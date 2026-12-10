@@ -36,14 +36,7 @@ struct PreferencesView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack {
-                Spacer()
-                Button(AppText.text("退出 OwnClip")) { NSApp.terminate(nil) }
-                    .buttonStyle(.bordered)
-            }
-            .padding(.horizontal, 24)
-            .frame(height: 52)
-            .background(Color(nsColor: .windowBackgroundColor))
+            SettingsFooter(updates: model.updates, checkForUpdates: model.checkForUpdates)
         }
         .environment(\.locale, AppText.locale)
         .ignoresSafeArea(.container, edges: .top)
@@ -68,7 +61,6 @@ struct PreferencesView: View {
     private var generalForm: some View {
         Form {
             Section(AppText.text("基础")) {
-                UpdateSettingsRow(updates: model.updates)
                 Toggle(AppText.text("开机时自动启动 OwnClip"), isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle(AppText.text("菜单栏图标"), isOn: Binding(get: { model.menuBarIconVisible }, set: model.setMenuBarIconVisible))
                 if model.loginItemStatus == .requiresApproval {
@@ -240,43 +232,80 @@ struct PreferencesView: View {
     }
 }
 
-private struct UpdateSettingsRow: View {
+private struct SettingsFooter: View {
     @ObservedObject var updates: UpdateService
+    let checkForUpdates: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                if case let .available(version, pageURL) = updates.state {
-                    Button {
-                        NSWorkspace.shared.open(pageURL)
-                    } label: {
-                        Label(AppText.text("前往下载"), systemImage: "arrow.up.right")
-                    }
-                    .fixedSize()
-                    status(AppText.format("新版本 %@ 可更新", version))
-                } else {
-                    Button(AppText.text("检查更新…")) { updates.check(manual: true) }
-                        .disabled(updates.state == .checking)
-                        .fixedSize()
-                    switch updates.state {
-                    case .checking: status(AppText.text("正在检查…"))
-                    case .upToDate: status(AppText.text("已是最新版本"))
-                    case .failed: status(AppText.text("暂时无法检查，请稍后重试"))
-                    case .idle, .available: EmptyView()
-                    }
-                }
-            }
-            .buttonStyle(.bordered)
-
-            if let version = updates.currentVersion {
-                status(AppText.format("当前版本 %@", version))
-            }
+        HStack(spacing: 8) {
+            VersionCheckButton(version: updates.currentVersion, isEnabled: updates.state == .idle, action: checkForUpdates)
+                .fixedSize()
+            updateProgress
+            Spacer()
+            Button(AppText.text("退出 OwnClip")) { NSApp.terminate(nil) }
+                .buttonStyle(.bordered)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24)
+        .frame(height: 52)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func status(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private var updateProgress: some View {
+        switch updates.state {
+        case .idle:
+            EmptyView()
+        case .downloading(let progress):
+            ZStack {
+                Circle().strokeBorder(.secondary.opacity(0.22), lineWidth: 2)
+                Circle().inset(by: 1).trim(from: 0, to: progress)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 15, height: 15)
+            .accessibilityElement()
+            .accessibilityLabel(AppText.text("正在下载更新"))
+            .accessibilityValue(progress.formatted(.percent.precision(.fractionLength(0))))
+            Text(progress, format: .percent.precision(.fractionLength(0)))
+                .monospacedDigit()
+                .accessibilityHidden(true)
+        case .checking:
+            Text(AppText.text("正在检查…"))
+        case .verifying:
+            Text(AppText.text("正在验证…"))
+        case .installing:
+            Text(AppText.text("正在安装…"))
+        }
     }
 }
 
+private struct VersionCheckButton: NSViewRepresentable {
+    let version: String
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.checkForUpdates))
+        button.bezelStyle = .rounded
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        button.title = "v\(version)"
+        button.toolTip = AppText.text("检查更新…")
+        button.setAccessibilityLabel(AppText.format("当前版本 %@，检查更新", version))
+        button.isEnabled = isEnabled
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) { self.action = action }
+
+        @objc func checkForUpdates() { action() }
+    }
+}

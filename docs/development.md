@@ -65,3 +65,18 @@ OWNCLIP_NOTARY_PROFILE='OwnClip' ./build.sh
 ```
 
 脚本会启用 Hardened Runtime，签名并提交 DMG，等待 Apple 接受后附加并验证公证票据。正式分发时使用生成的 `dist/OwnClip-<版本号>-<架构>.dmg`。
+
+
+## 发布应用内更新
+
+首次发布时生成一把用于签署更新 ZIP 的 Ed25519 密钥。将私钥与代码签名身份分别备份，后续版本沿用同一把更新密钥。
+
+```bash
+xcrun swift Tools/update-signing.swift new-key "$HOME/Library/Application Support/OwnClip Release/update.key"
+OWNCLIP_ARCH=arm64 ./build.sh
+OWNCLIP_ARCH=x86_64 ./build.sh
+```
+
+构建在签名之前嵌入公钥。也可以通过 `OWNCLIP_UPDATE_KEY_FILE` 指定私钥文件。默认路径没有更新密钥时，构建的应用仍可手动检查并打开发布页。每个架构的完整构建生成 DMG、ZIP 和 `ZIP.sig`，并验证最终 DMG 与 ZIP 分别不超过 1,000,000 字节。提供公证配置时，ZIP 里的应用也会附加并验证公证票据。
+
+创建与应用版本一致的 GitHub Release，例如 `v1.0.13`。先在草稿里同时上传两个架构的 DMG、ZIP 和签名附件，再发布为正式版本。ZIP 和签名是一对，重新打包后需要重新签名。私钥仅保存在签名机和受保护的备份中。

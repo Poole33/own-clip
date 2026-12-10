@@ -10,6 +10,17 @@ extension SmokeTests {
                   && menu.items.prefix(2).allSatisfy { $0.keyEquivalentModifierMask == [.command, .shift] },
                   "Menu did not show the default global shortcuts")
 
+        let items = menu.items
+        try check(items.count == 7 && items[2].isSeparatorItem && items[5].isSeparatorItem
+                  && items[3].title == AppText.text("设置…") && items[4].title == AppText.text("检查更新…")
+                  && items[6].title == AppText.text("退出 OwnClip")
+                  && items.filter { !$0.isSeparatorItem }.allSatisfy { $0.indentationLevel == 0 },
+                  "Update, settings, and quit did not use the expected native menu layout")
+        var checkedForUpdates = false
+        controller.onCheckForUpdates = { checkedForUpdates = true }
+        menu.performActionForItem(at: 4)
+        try check(checkedForUpdates, "The menu did not dispatch Check for Updates")
+
         shortcuts.change(.openHistory, to: KeyBinding(7, [.control, .option], label: "X"))
         shortcuts.change(.openStack, to: nil)
         let saved = try JSONEncoder().encode(shortcuts)

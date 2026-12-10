@@ -10,8 +10,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onShowHistory: (() -> Void)?
     var onShowStack: (() -> Void)?
     var onShowSettings: (() -> Void)?
+    var onCheckForUpdates: (() -> Void)?
     var onCloseWindow: (() -> Void)?
+    #if DEBUG
     var onTrackingChange: ((Bool) -> Void)?
+    #endif
     var onVisibilityChange: ((Bool) -> Void)?
 
     func rebuild(shortcuts: ShortcutSettings) {
@@ -59,17 +62,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         for (action, selector) in [(ShortcutAction.openHistory, #selector(showHistory)),
                                    (.openStack, #selector(showStack))] {
             let binding = shortcuts[action]
-            let entry = NSMenuItem(title: action.title, action: selector, keyEquivalent: binding?.menuKeyEquivalent ?? "")
+            let entry = makeItem(action.title, selector: selector, key: binding?.menuKeyEquivalent ?? "")
             entry.keyEquivalentModifierMask = binding.map { NSEvent.ModifierFlags(rawValue: UInt($0.modifiers)) } ?? []
-            entry.target = self
             menu.addItem(entry)
         }
         menu.addItem(.separator())
-        let settings = NSMenuItem(title: AppText.text("设置…"), action: #selector(showSettings), keyEquivalent: "")
-        settings.target = self
-        menu.addItem(settings)
-        menu.addItem(NSMenuItem(title: AppText.text("退出 OwnClip"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        menu.addItem(makeItem(AppText.text("设置…"), selector: #selector(showSettings)))
+        menu.addItem(makeItem(AppText.text("检查更新…"), selector: #selector(checkForUpdates)))
+        menu.addItem(.separator())
+        menu.addItem(makeItem(AppText.text("退出 OwnClip"), selector: #selector(NSApplication.terminate(_:)), target: NSApp))
         return menu
+    }
+
+    private func makeItem(_ title: String, selector: Selector, key: String = "", target: AnyObject? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
+        item.target = target ?? self
+        item.indentationLevel = 0
+        return item
     }
 
     func contains(_ location: NSPoint) -> Bool {
@@ -89,16 +98,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         isTracking = true
+        #if DEBUG
         onTrackingChange?(true)
+        #endif
     }
 
     func menuDidClose(_ menu: NSMenu) {
         isTracking = false
+        #if DEBUG
         onTrackingChange?(false)
+        #endif
     }
 
     @objc private func showHistory() { onShowHistory?() }
     @objc private func showStack() { onShowStack?() }
     @objc private func showSettings() { onShowSettings?() }
+    @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func closeWindow() { onCloseWindow?() }
 }

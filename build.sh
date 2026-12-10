@@ -9,6 +9,18 @@ source "$project_dir/Tools/source-files.sh"
 ownclip_collect_sources "$project_dir/Sources"
 signing_identity="${OWNCLIP_SIGN_IDENTITY-$ownclip_local_signing_name}"
 notary_profile="${OWNCLIP_NOTARY_PROFILE:-}"
+update_key="${OWNCLIP_UPDATE_KEY_FILE:-$HOME/Library/Application Support/OwnClip Release/update.key}"
+update_signer="$project_dir/Tools/update-signing.swift"
+update_public_key=
+maximum_package_size=1000000
+check_package_size() {
+    local bytes
+    bytes="$(/usr/bin/stat -f %z "$1")"
+    if [[ "$bytes" -gt "$maximum_package_size" ]]; then
+        printf 'Package exceeds %s bytes (%s): %s\n' "$maximum_package_size" "$bytes" "$1" >&2
+        return 1
+    fi
+}
 
 case "$architecture" in
     arm64|x86_64) ;;
@@ -43,6 +55,14 @@ export CLANG_MODULE_CACHE_PATH="$project_dir/.build/module-cache"
 app="$work_dir/OwnClip.app"
 executable="$app/Contents/MacOS/OwnClip"
 mkdir -p -- "$app/Contents/MacOS" "$app/Contents/Resources" "$output_dir"
+if [[ -n "${OWNCLIP_UPDATE_KEY_FILE:-}" && ! -f "$update_key" ]]; then
+    printf 'Update signing key file does not exist.\n' >&2
+    exit 1
+fi
+if [[ -f "$update_key" ]]; then
+    update_key="$(cd -- "$(dirname -- "$update_key")" && pwd -P)/$(basename -- "$update_key")"
+    update_public_key="$(/usr/bin/xcrun swift "$update_signer" public-key "$update_key")"
+fi
 # Keep compiler side products inside the temporary build directory as well.
 cd -- "$work_dir"
 /usr/bin/xcrun swiftc -target "$architecture-apple-macosx14.0" -swift-version 5 -O -whole-module-optimization -g \
@@ -52,6 +72,9 @@ test -f "$symbols/Contents/Resources/DWARF/OwnClip"
 /bin/mv -- "$symbols" "$work_dir/OwnClip.app.dSYM"
 /usr/bin/strip -x "$executable"
 /usr/bin/install -m 644 "$project_dir/Resources/Info.plist" "$app/Contents/Info.plist"
+if [[ -n "${update_public_key:-}" ]]; then
+    /usr/bin/plutil -insert OwnClipUpdatePublicKey -string "$update_public_key" "$app/Contents/Info.plist"
+fi
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 /usr/bin/xcrun swiftc -swift-version 5 "$project_dir/Sources/UI/OwnClipIcon.swift" \
     "$project_dir/Tools/make-icon.swift" -o "$work_dir/make-icon"
@@ -90,6 +113,20 @@ if [[ "${1:-}" != --app-only ]]; then
         /usr/bin/xcrun stapler validate "$dmg"
     fi
     /usr/bin/hdiutil verify -quiet "$dmg"
+    check_package_size "$dmg"
+    if [[ -n "${update_public_key:-}" ]]; then
+        if [[ -n "$notary_profile" ]]; then
+            /usr/bin/xcrun stapler staple "$app"
+            /usr/bin/xcrun stapler validate "$app"
+        fi
+        zip_name="OwnClip-$version-$architecture.zip"
+        zip="$work_dir/$zip_name"
+        /usr/bin/ditto -c -k --keepParent "$app" "$zip"
+        check_package_size "$zip"
+        /usr/bin/xcrun swift "$update_signer" sign "$update_key" "$zip" "$zip.sig"
+        /bin/mv -f -- "$zip" "$zip.sig" "$output_dir/"
+        printf 'Update package: %s\n' "$output_dir/$zip_name"
+    fi
     /bin/mv -f -- "$dmg" "$output_dir/$dmg_name"
     printf 'DMG: %s\n' "$output_dir/$dmg_name"
 fi

@@ -99,13 +99,14 @@ func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throw
         try testLanguages(text: text, image: image)
         try testShortcuts()
         try testMenuShortcuts()
+        try testUpdate(at: work.appendingPathComponent("Update"))
         try testWindowPlacement()
         try testHistoryWheel()
         try testClipboardMonitor()
         try testPasteService()
         try testShortcutService()
         try testPermissionService()
-        print("PASS: clipboard formats, history retention, paste stack, shortcuts, menu shortcuts, window placement, history wheel routing, localization, clipboard monitoring, paste focus, shortcut service and permission lifecycle")
+        print("PASS: clipboard formats, history retention, paste stack, shortcuts, menu shortcuts, window placement, history wheel routing, localization, clipboard monitoring, paste focus, shortcut service, permission lifecycle and application updates")
     }
 
 }

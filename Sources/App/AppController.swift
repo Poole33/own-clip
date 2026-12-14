@@ -444,6 +444,10 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             if response == .alertFirstButtonReturn { action?() }
         }
         if let window = settingsWindow, window.isVisible, window.attachedSheet == nil {
+            // AppKit can hide the default application icon on a sheet.
+            if let iconURL = Bundle.main.url(forResource: "OwnClip", withExtension: "icns") {
+                alert.icon = NSImage(contentsOf: iconURL)
+            }
             alert.beginSheetModal(for: window, completionHandler: finish)
         } else {
             NSApp.activate(ignoringOtherApps: true)

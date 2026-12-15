@@ -10,6 +10,7 @@ struct HistoryView: View {
     }
 
     @ObservedObject var model: AppController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @ViewState private var lastClick: EntryClick?
     private var horizontal: Bool { model.layout == .strip }
@@ -33,6 +34,7 @@ struct HistoryView: View {
             searchFocused = true
         }
         .onChange(of: model.query) { _, _ in lastClick = nil }
+        .onChange(of: model.editingFavoriteNoteID) { _, _ in lastClick = nil }
         .onChange(of: model.layout) { _, _ in lastClick = nil }
         .onChange(of: model.historyFocusRequest) { _, _ in searchFocused = true }
         .onAppear { searchFocused = true }
@@ -48,7 +50,7 @@ struct HistoryView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField(AppText.History.search, text: $model.query)
+                    TextField(model.showingFavorites ? AppText.text("搜索收藏") : AppText.History.search, text: $model.query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 15))
                         .focused($searchFocused)
@@ -63,6 +65,8 @@ struct HistoryView: View {
                 .padding(.horizontal, 10)
                 .frame(height: HistoryStripLayout.searchHeight)
                 .modifier(ToolbarGlass(shape: Capsule()))
+                listSwitcher
+                    .padding(.trailing, 5)
                 IconControl(symbol: "gearshape", label: AppText.text("设置")) { model.showSettingsFromHistory() }
                 IconControl(symbol: "xmark", label: AppText.History.close) { model.hideHistory() }
             }
@@ -73,20 +77,56 @@ struct HistoryView: View {
         .padding(.bottom, horizontal ? HistoryStripLayout.cardVerticalGap : 0)
     }
 
+    private var listSwitcher: some View {
+        HStack(spacing: 0) {
+            listSegment(favorites: false, symbol: "clock", label: AppText.History.name)
+            listSegment(favorites: true, symbol: "bookmark", label: AppText.text("收藏"))
+                .symbolEffect(.bounce, value: model.favoriteSaved)
+                .symbolEffectsRemoved(reduceMotion)
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.07), in: Capsule())
+        .modifier(ToolbarGlass(shape: Capsule()))
+        .fixedSize()
+    }
+
+    private func listSegment(favorites: Bool, symbol: String, label: String) -> some View {
+        let isSelected = model.showingFavorites == favorites
+        return Button { model.selectHistoryList(favorites: favorites) } label: {
+            Image(systemName: isSelected ? "\(symbol).fill" : symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isSelected ? PanelStyle.selectionText : PanelStyle.secondaryText)
+                .frame(width: 29, height: 23)
+                .background(isSelected ? PanelStyle.selectionBackground : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .help(label)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 9) {
-            Image(systemName: model.query.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+            Image(systemName: model.query.isEmpty ? (model.showingFavorites ? "bookmark" : "doc.on.clipboard") : "magnifyingglass")
                 .font(.system(size: 25, weight: .light))
                 .foregroundStyle(.secondary)
-            Text(model.query.isEmpty ? AppText.History.empty : AppText.text("没有匹配的记录"))
+            Text(model.query.isEmpty ? (model.showingFavorites ? AppText.text("还没有收藏") : AppText.History.empty)
+                 : AppText.text("没有匹配的记录"))
                 .font(.system(size: 14, weight: .semibold))
             if model.query.isEmpty {
-                Text(model.pasteboardDenied ? AppText.text("请在系统设置中允许 OwnClip 访问剪贴板。") : AppText.text("复制文本、图片或文件后会出现在这里。"))
+                Text(emptyHint)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyHint: String {
+        if model.showingFavorites { return AppText.text("选中历史或顺序粘贴中的条目后即可收藏。") }
+        if model.pasteboardDenied { return AppText.text("请在系统设置中允许 OwnClip 访问剪贴板。") }
+        return AppText.text("复制文本、图片或文件后会出现在这里。")
     }
 
     private func results(_ clips: [ClipSummary]) -> some View {
@@ -143,7 +183,8 @@ struct HistoryView: View {
     }
 
     private func entry(_ clip: ClipSummary, index: Int) -> some View {
-        HistoryEntry(model: model, clip: clip, shortcut: model.shortcutForQuickItem(at: index),
+        let favorite = model.favorite(for: clip.id)
+        return HistoryEntry(model: model, clip: clip, favorite: favorite, shortcut: model.shortcutForQuickItem(at: index),
                      isSelected: model.selected == clip.id, horizontal: horizontal)
             .id(clip.id)
             .onTapGesture(coordinateSpace: .global) { location in
@@ -155,13 +196,23 @@ struct HistoryView: View {
                 Button(AppText.text("复制到剪贴板")) { model.copy(clip) }
                 Button(AppText.SequentialPaste.add) { model.addToStack(clip) }
                 Divider()
-                Button(AppText.text("删除记录"), role: .destructive) { model.removeHistory(clip) }
+                if model.showingFavorites {
+                    let hasNote = favorite?.note.isEmpty == false
+                    Button(AppText.text(hasNote ? "编辑备注" : "添加备注")) { model.editFavoriteNote(clip) }
+                    if hasNote { Button(AppText.text("移除备注")) { model.saveFavoriteNote("", for: clip) } }
+                    Button(AppText.text("移除收藏"), role: .destructive) { model.removeFavorite(clip) }
+                } else {
+                    Button(AppText.text(favorite == nil ? "加入收藏列表" : "已收藏")) { model.addFavorite(clip) }
+                        .disabled(favorite != nil)
+                    Button(AppText.text("删除记录"), role: .destructive) { model.removeHistory(clip) }
+                }
             }
             .accessibilityAddTraits(model.selected == clip.id ? [.isSelected] : [])
             .accessibilityAction(named: AppText.text("粘贴")) { model.paste(clip) }
     }
 
     private func clickEntry(_ clip: ClipSummary, at location: CGPoint) {
+        guard model.editingFavoriteNoteID == nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let doubleClickDistance: CGFloat = 6
         if let lastClick, lastClick.id == clip.id, model.selected == clip.id,
@@ -186,14 +237,23 @@ struct HistoryView: View {
             } else {
                 if let paste = model.shortcuts[.paste] { Text(AppText.format("%@ 粘贴", paste.label)) }
                 if let plain = model.shortcuts[.pastePlain] { Text(AppText.format("%@ 纯文本", plain.label)) }
+                if !model.showingFavorites, let favorite = model.shortcuts[.saveFavorite] {
+                    let isSaved = model.selected.flatMap { model.favorite(for: $0) } != nil
+                    Text(AppText.format(isSaved ? "%@ 取消收藏" : "%@ 收藏", favorite.label)).fixedSize()
+                }
                 Spacer(minLength: 0)
-                if model.directPaste {
-                    Text(AppText.format("%@ 条记录", model.filtered.count))
-                } else if model.pastePermissionReview != .idle {
+                if !model.directPaste && model.pastePermissionReview != .idle {
                     Button(AppText.text("查看自动粘贴权限")) { model.showPermissionSettings() }.buttonStyle(.borderless)
-                } else {
+                } else if !model.directPaste {
                     Button(AppText.text("启用自动粘贴")) { model.requestPasteAccess() }.buttonStyle(.borderless)
                 }
+            }
+            if model.showingFavorites {
+                Text(AppText.format("%@/%@ 条记录", model.favorites.count, HistoryStore.favoriteLimit))
+                    .monospacedDigit()
+                    .fixedSize()
+            } else if model.directPaste, model.notice == nil {
+                Text(AppText.format("%@ 条记录", model.filtered.count))
             }
         }
         .font(.system(size: 11))

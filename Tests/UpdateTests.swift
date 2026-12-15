@@ -1,5 +1,7 @@
+import Combine
 import CryptoKit
 import Foundation
+import os
 
 extension SmokeTests {
     static func testUpdate(at directory: URL) throws {
@@ -38,6 +40,8 @@ extension SmokeTests {
         try check(fallback?.version == "1.1.0" && fallback?.package == nil,
                   "The updater accepted an oversized ZIP instead of offering the DMG")
 
+        try testUpdateAvailability(newRelease: data, currentRelease: release(assets: [], tag: "v1.0.13"))
+
         let key = Curve25519.Signing.PrivateKey()
         let archive = Data("test archive".utf8)
         let signature = try key.signature(for: archive)
@@ -67,4 +71,54 @@ extension SmokeTests {
         try check(installed && content(old) == "new" && content(new) == "old",
                   "The replacement was not installed with the old bundle preserved")
     }
+
+    private static func testUpdateAvailability(newRelease: Data, currentRelease: Data) throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [UpdateCheckFixture.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        let service = UpdateService(session: session, currentVersion: "1.0.13")
+        var versions: [String?] = []
+        var manualResults = 0
+        let observation = service.$availableRelease.dropFirst().sink { versions.append($0?.version) }
+        defer { observation.cancel() }
+        service.onCheckResult = { _ in manualResults += 1 }
+
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(3)
+            while !condition() && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+
+        UpdateCheckFixture.body.withLock { $0 = newRelease }
+        service.check()
+        waitFor { !versions.isEmpty }
+        try check(versions == ["1.1.0"] && manualResults == 0,
+                  "A background check did not publish the new version silently")
+
+        UpdateCheckFixture.body.withLock { $0 = currentRelease }
+        service.check(manual: true)
+        waitFor { manualResults == 1 }
+        try check(versions == ["1.1.0", nil] && manualResults == 1 && service.state == .idle,
+                  "An up-to-date result did not clear the previous offer")
+    }
+}
+
+private final class UpdateCheckFixture: URLProtocol, @unchecked Sendable {
+    static let body = OSAllocatedUnfairLock(initialState: Data())
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.body.withLock { $0 })
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

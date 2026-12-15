@@ -94,6 +94,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throw
                   && output.data(forType: movieType) == movieBytes, "Direct video did not round-trip")
 
         try testHistory(at: work.appendingPathComponent("History"), text: text, image: image)
+        try testFavorites(at: work.appendingPathComponent("Favorites"), text: text, image: image)
         try testPasteStack(text.summary(source: "Test"))
         try testStackPlainTextPreference()
         try testLanguages(text: text, image: image)
@@ -106,7 +107,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throw
         try testPasteService()
         try testShortcutService()
         try testPermissionService()
-        print("PASS: clipboard formats, history retention, paste stack, shortcuts, menu shortcuts, window placement, history wheel routing, localization, clipboard monitoring, paste focus, shortcut service, permission lifecycle and application updates")
+        print("PASS: clipboard formats, history retention, favorites, paste stack, shortcuts, menu shortcuts, window placement, history wheel routing, localization, clipboard monitoring, paste focus, shortcut service, permission lifecycle and application updates")
     }
 
 }

@@ -55,6 +55,7 @@ final class UpdateService: ObservableObject, @unchecked Sendable {
     }
 
     @Published private(set) var state: State = .idle
+    @Published private(set) var availableRelease: UpdateRelease?
     let currentVersion: String
     var onCheckResult: ((Result<UpdateRelease?, Error>) -> Void)?
     var onInstallFailure: ((UpdateRelease, Error) -> Void)?
@@ -62,17 +63,15 @@ final class UpdateService: ObservableObject, @unchecked Sendable {
     var onReadyToQuit: (() -> Void)?
 
     private static let endpoint = URL(string: "https://api.github.com/repos/Poole33/own-clip/releases/latest")!
-    private static let cacheKey = "latestOwnClipRelease"
-    private let preferences: UserDefaults
     private let session: URLSession
     private var checking = false
     private var showResult = false
     private var lastAttempt: Date?
+    private var lastSuccessfulCheck: Date?
     private var installation: UUID?
 
-    init(preferences: UserDefaults = .standard, session: URLSession = .shared,
+    init(session: URLSession = .shared,
          currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") {
-        self.preferences = preferences
         self.session = session
         self.currentVersion = currentVersion
     }
@@ -90,8 +89,7 @@ final class UpdateService: ObservableObject, @unchecked Sendable {
 
         let now = Date()
         if !manual {
-            if let cached = preferences.object(forKey: Self.cacheKey) as? Date,
-               (0..<(6 * 60 * 60)).contains(now.timeIntervalSince(cached)) { return }
+            if let lastSuccessfulCheck, (0..<(6 * 60 * 60)).contains(now.timeIntervalSince(lastSuccessfulCheck)) { return }
             if let lastAttempt, (0..<(5 * 60)).contains(now.timeIntervalSince(lastAttempt)) { return }
         }
         lastAttempt = now
@@ -114,8 +112,11 @@ final class UpdateService: ObservableObject, @unchecked Sendable {
 
     private func finishCheck(_ result: Result<UpdateRelease?, Error>) {
         checking = false
-        state = .idle
-        if case .success = result { preferences.set(Date(), forKey: Self.cacheKey) }
+        if case .success(let release) = result {
+            availableRelease = release
+            lastSuccessfulCheck = Date()
+        }
+        if state == .checking { state = .idle }
         if showResult {
             showResult = false
             onCheckResult?(result)
@@ -124,8 +125,10 @@ final class UpdateService: ObservableObject, @unchecked Sendable {
 
     func install(_ release: UpdateRelease) {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard installation == nil, !checking else { return }
+        guard installation == nil else { return }
+        showResult = false
         guard let package = release.package, let publicKey = UpdateInstaller.publicKey else {
+            if state == .checking { state = .idle }
             onManualDownload?(release.page)
             return
         }

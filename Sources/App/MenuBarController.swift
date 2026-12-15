@@ -8,6 +8,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private(set) var isTracking = false
 
     var onShowHistory: (() -> Void)?
+    var onShowFavorites: (() -> Void)?
     var onShowStack: (() -> Void)?
     var onShowSettings: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
@@ -16,6 +17,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onTrackingChange: ((Bool) -> Void)?
     #endif
     var onVisibilityChange: ((Bool) -> Void)?
+    var availableVersion: String? {
+        didSet {
+            statusItem?.menu?.items.first { $0.action == #selector(checkForUpdates) }?.title = updateTitle
+        }
+    }
+
+    private var updateTitle: String {
+        if let availableVersion { return AppText.format("新版本 v%@", availableVersion) }
+        return AppText.text("检查更新…")
+    }
 
     func rebuild(shortcuts: ShortcutSettings) {
         let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -60,6 +71,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         for (action, selector) in [(ShortcutAction.openHistory, #selector(showHistory)),
+                                   (.openFavorites, #selector(showFavorites)),
                                    (.openStack, #selector(showStack))] {
             let binding = shortcuts[action]
             let entry = makeItem(action.title, selector: selector, key: binding?.menuKeyEquivalent ?? "")
@@ -68,7 +80,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(makeItem(AppText.text("设置…"), selector: #selector(showSettings)))
-        menu.addItem(makeItem(AppText.text("检查更新…"), selector: #selector(checkForUpdates)))
+        menu.addItem(makeItem(updateTitle, selector: #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(makeItem(AppText.text("退出 OwnClip"), selector: #selector(NSApplication.terminate(_:)), target: NSApp))
         return menu
@@ -111,6 +123,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func showHistory() { onShowHistory?() }
+    @objc private func showFavorites() { onShowFavorites?() }
     @objc private func showStack() { onShowStack?() }
     @objc private func showSettings() { onShowSettings?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }

@@ -6,13 +6,25 @@ import SwiftUI
 
 final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @Published private(set) var history: [ClipSummary] = []
+    @Published private(set) var favorites: [Favorite] = []
+    @Published private(set) var showingFavorites = false
+    @Published private(set) var favoriteSaved = 0
+    @Published private(set) var editingFavoriteNoteID: String?
+    var favoriteNoteDraft = ""
     @Published var query = "" {
         didSet { selected = filtered.first?.id }
     }
     @Published var selected: String?
     @Published private(set) var historyPresentation = 0
     @Published private(set) var historyFocusRequest = 0
-    @Published private(set) var stack = PasteStack()
+    @Published private(set) var stack = PasteStack() {
+        didSet {
+            if let stackSelection, !stack.entries.contains(where: { $0.id == stackSelection }) {
+                self.stackSelection = nil
+            }
+        }
+    }
+    @Published var stackSelection: UUID?
     @Published private(set) var stackPlainText: Bool
     @Published private(set) var collecting = false
     @Published private(set) var language = AppText.language
@@ -71,7 +83,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     // Polling deadlines use uptime so wall clock changes cannot delay them.
     private var nextPurge: TimeInterval = 0
     private var pollTimer: Timer?
-    private var localKeys: Any?
+    private var localEvents: Any?
     private var pointerMonitor: Any?
     private var localeObserver: NSObjectProtocol?
     private var workspaceObserver: NSObjectProtocol?
@@ -92,10 +104,16 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     var filtered: [ClipSummary] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return history }
-        return history.filter { clip in
-            [clip.displayTitle, clip.searchable, clip.source, clip.kind.label].contains { $0.localizedStandardContains(text) }
+        if showingFavorites {
+            if text.isEmpty { return favorites.map(\.clip) }
+            return favorites.filter { matches($0.clip, search: text) || $0.note.localizedStandardContains(text) }.map(\.clip)
         }
+        if text.isEmpty { return history }
+        return history.filter { matches($0, search: text) }
+    }
+
+    private func matches(_ clip: ClipSummary, search: String) -> Bool {
+        [clip.displayTitle, clip.searchable, clip.source, clip.kind.label].contains { $0.localizedStandardContains(search) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -112,6 +130,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             store = try HistoryStore.openDefault()
             prune()
             history = try store?.history() ?? []
+            favorites = try store?.favorites() ?? []
         } catch { notice = .init(AppText.errorDescription(error)) }
 
         connectServices()
@@ -120,11 +139,14 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         contextKeys.onKeyDown = { [weak self] event in self?.intercept(event) == true }
         refreshPermissions()
         refreshLoginItemStatus()
-        localKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handleLocalKey(event) == true ? nil : event
+        localEvents = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .keyDown { return handleLocalKey(event) ? nil : event }
+            return handleNoteClick(event) ? event : nil
         }
         pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, let panel = historyPanel, panel.isVisible, !trackingStatusMenu else { return }
+            guard let self, let panel = historyPanel, panel.isVisible, panel.attachedSheet == nil, !trackingStatusMenu else { return }
+            guard commitFavoriteNote() else { return }
             let location = NSEvent.mouseLocation
             guard !panel.frame.contains(location), !menuBar.contains(location),
                   !(settingsWindow?.isVisible == true && settingsWindow?.frame.contains(location) == true) else { return }
@@ -216,7 +238,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
         contextKeys.stop()
-        if let localKeys { NSEvent.removeMonitor(localKeys) }
+        if let localEvents { NSEvent.removeMonitor(localEvents) }
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
         if let localeObserver { NotificationCenter.default.removeObserver(localeObserver) }
         if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
@@ -246,12 +268,20 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         #if DEBUG
         windows.isTrackingMenu = { [weak menuBar] in menuBar?.isTracking == true }
         #endif
-        menuBar.onShowHistory = { [weak self] in self?.showHistory() }
+        menuBar.onShowHistory = { [weak self] in self?.showHistoryFromStatusMenu(favorites: false) }
+        menuBar.onShowFavorites = { [weak self] in self?.showHistoryFromStatusMenu(favorites: true) }
         menuBar.onShowStack = { [weak self] in self?.showStack() }
         menuBar.onShowSettings = { [weak self] in self?.showSettingsFromStatusMenu() }
         menuBar.onCheckForUpdates = { [weak self] in
-            RunLoop.main.perform(inModes: [.default]) { [weak self] in self?.checkForUpdates() }
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                guard let self else { return }
+                if updates.availableRelease != nil { installAvailableUpdate() }
+                else { checkForUpdates() }
+            }
         }
+        updates.$availableRelease.map { $0?.version }.removeDuplicates().sink { [weak menuBar] version in
+            menuBar?.availableVersion = version
+        }.store(in: &serviceObservations)
         updates.onCheckResult = { [weak self] result in self?.showUpdateResult(result) }
         updates.onManualDownload = { NSWorkspace.shared.open($0) }
         updates.onReadyToQuit = {
@@ -288,8 +318,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if let lastHotKey, lastHotKey.0 == action, now - lastHotKey.1 < 0.33 { return }
         lastHotKey = (action, now)
         switch action {
-        case .openHistory:
-            if historyPanel?.isVisible == true { hideHistory() } else { showHistory() }
+        case .openHistory, .openFavorites:
+            let favorites = action == .openFavorites
+            if historyPanel?.isVisible == true, showingFavorites == favorites {
+                hideHistory()
+            } else {
+                showHistory(favorites: favorites)
+            }
         case .openStack:
             hideHistory()
             showStack()
@@ -298,7 +333,22 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    @objc func showHistory() {
+    @objc func showHistory() { showHistory(favorites: false) }
+
+    private func showHistoryFromStatusMenu(favorites: Bool) {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            self?.showHistory(favorites: favorites)
+        }
+    }
+
+    private func showHistory(favorites: Bool) {
+        if let panel = historyPanel, panel.isVisible {
+            guard panel.attachedSheet == nil else { return }
+            selectHistoryList(favorites: favorites)
+            panel.makeKeyAndOrderFront(nil)
+            if editingFavoriteNoteID == nil { historyFocusRequest += 1 }
+            return
+        }
         pasteService.cancel()
         windows.dismissFeedback()
         rememberFrontApp()
@@ -306,13 +356,24 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         historyTarget = frontApplication() ?? lastApplication
         tick()
         prune()
+        showingFavorites = favorites
         query = ""
-        selected = filtered.first?.id
         windows.showHistory(model: self)
         historyPresentation += 1
     }
 
+    func selectHistoryList(favorites: Bool) {
+        guard showingFavorites != favorites, commitFavoriteNote() else { return }
+        showingFavorites = favorites
+        query = ""
+        historyPresentation += 1
+    }
+
     func hideHistory() {
+        guard commitFavoriteNote() else { return }
+        if let panel = historyPanel, let sheet = panel.attachedSheet {
+            panel.endSheet(sheet, returnCode: .cancel)
+        }
         historyPanel?.orderOut(nil)
         historyTarget = nil
     }
@@ -337,6 +398,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func closeStack() {
+        if let panel = stackPanel, let sheet = panel.attachedSheet {
+            panel.endSheet(sheet, returnCode: .cancel)
+        }
         stackPanel?.orderOut(nil)
         collecting = false
         stack = PasteStack()
@@ -402,12 +466,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func showUpdateResult(_ result: Result<UpdateRelease?, Error>) {
         switch result {
-        case .success(let release?):
-            showUpdateAlert(
-                title: AppText.text("发现新版本"),
-                message: AppText.format("当前版本 %@\n最新版本 %@", updates.currentVersion, release.version),
-                primary: AppText.text("更新")
-            ) { [weak self] in self?.beginUpdate(release) }
+        case .success(.some):
+            showSettings()
         case .success(nil):
             showUpdateAlert(
                 title: AppText.text("已是最新版本"),
@@ -419,9 +479,14 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
+    func installAvailableUpdate() {
+        guard !showingUpdateAlert, let release = updates.availableRelease else { return }
+        beginUpdate(release)
+    }
+
     private func beginUpdate(_ release: UpdateRelease) {
+        openSettings(on: screenUnderPointer(), checkForUpdates: false)
         updates.install(release)
-        if updates.state != .idle, settingsWindow?.isVisible != true { showSettings() }
     }
 
     private func showUpdateFailure(_ error: Error, retry: @escaping () -> Void) {
@@ -463,11 +528,11 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         openSettings(on: historyPanel?.screen ?? screenUnderPointer())
     }
 
-    private func openSettings(on screen: NSScreen?) {
+    private func openSettings(on screen: NSScreen?, checkForUpdates: Bool = true) {
         refreshPermissions()
         refreshLoginItemStatus()
         windows.showSettings(model: self, on: screen)
-        if settingsTab == .general { updates.check() }
+        if checkForUpdates, settingsTab == .general { updates.check() }
     }
 
     #if DEBUG
@@ -555,12 +620,26 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     func restoreShortcuts() { shortcutService.restoreAll() }
     func recordShortcut(_ action: ShortcutAction?) { shortcutService.record(action) }
 
+    private func handleNoteClick(_ event: NSEvent) -> Bool {
+        guard editingFavoriteNoteID != nil else { return true }
+        if let panel = historyPanel, event.window === panel, let editor = panel.firstResponder as? NSTextView {
+            let field: NSView = (editor.delegate as? NSTextField) ?? editor as NSView
+            if field.bounds.contains(field.convert(event.locationInWindow, from: nil)) { return true }
+        }
+        return commitFavoriteNote()
+    }
+
     private func handleLocalKey(_ event: NSEvent) -> Bool {
         let window = event.window ?? NSApp.keyWindow
         if KeyBinding.systemClose.matches(event) {
             return closeWindow(window)
         }
         if KeyBinding.systemCancel.matches(event) {
+            if window === historyPanel, editingFavoriteNoteID != nil {
+                if (window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+                cancelFavoriteNote()
+                return true
+            }
             if window === settingsWindow, recording != nil, window?.attachedSheet == nil {
                 recording = nil
                 return true
@@ -571,16 +650,32 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             if let key = KeyBinding(event: event) { changeShortcut(recording, binding: key) }
             return true
         }
-        for action in [ShortcutAction.openHistory, .openStack] where shortcuts[action]?.matches(event) == true {
+        for action in ShortcutAction.globalActions where shortcuts[action]?.matches(event) == true {
             if !event.isARepeat { globalAction(action) }
             return true
         }
+        if window?.sheetParent != nil || window?.attachedSheet != nil { return false }
         if window === stackPanel, stackPanel?.isVisible == true {
             if shortcuts[.close]?.matches(event) == true { closeStack(); return true }
             if shortcuts[.stackReverse]?.matches(event) == true { reverseStack(); return true }
             if shortcuts[.stackPaste]?.matches(event) == true { pasteNextFromPanel(); return true }
+            if shortcuts[.saveFavorite]?.matches(event) == true {
+                if !event.isARepeat, let entry = stack.entries.first(where: { $0.id == stackSelection }) {
+                    addFavorite(entry.clip, from: stackPanel)
+                }
+                return true
+            }
+            if let action = [ShortcutAction.previous, .next, .left, .right].first(where: { shortcuts[$0]?.matches(event) == true }) {
+                let entries = stack.entries
+                guard !entries.isEmpty else { return true }
+                let offset = action == .previous || action == .left ? -1 : 1
+                let index = entries.firstIndex { $0.id == stackSelection } ?? (offset < 0 ? entries.count : -1)
+                stackSelection = entries[min(entries.count - 1, max(0, index + offset))].id
+                return true
+            }
         }
         guard window === historyPanel, historyPanel?.isVisible == true else { return false }
+        if editingFavoriteNoteID != nil { return false }
         let exact = ShortcutAction.allCases.first { action in
             (action.scope == .historyPanel || action.scope == .panel) && shortcuts[action]?.matches(event) == true
         }
@@ -599,6 +694,11 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         case .paste, .pastePlain:
             let clips = filtered
             if let clip = clips.first(where: { $0.id == selected }) ?? clips.first { paste(clip, plainText: action == .pastePlain) }
+        case .saveFavorite:
+            if !showingFavorites, !event.isARepeat, let clip = filtered.first(where: { $0.id == selected }) {
+                if favorite(for: clip.id) == nil { addFavorite(clip) }
+                else { removeFavorite(clip) }
+            }
         case .previous, .next, .left, .right:
             if (action == .left || action == .right) && !query.isEmpty && window?.firstResponder is NSTextView {
                 return false
@@ -707,8 +807,100 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         history.removeAll { ids.contains($0.id) }
         stack.removeAll { ids.contains($0.clip.id) }
         previewCache.remove(ids)
-        if let selected, ids.contains(selected) { self.selected = filtered.first?.id }
+        if !showingFavorites, let selected, ids.contains(selected) { self.selected = filtered.first?.id }
         closeStackIfFinished()
+    }
+
+    func favorite(for id: String) -> Favorite? {
+        favorites.first { $0.clip.id == id }
+    }
+
+    func addFavorite(_ clip: ClipSummary) { addFavorite(clip, from: historyPanel) }
+
+    private func addFavorite(_ clip: ClipSummary, from panel: NSPanel?) {
+        guard let store else { return }
+        do {
+            switch try store.saveFavorite(clip) {
+            case .added:
+                favorites = try store.favorites()
+                favoriteSaved += 1
+            case .alreadySaved:
+                break
+            case .full:
+                guard let panel, panel.attachedSheet == nil else { return }
+                let alert = NSAlert()
+                alert.messageText = AppText.text("收藏列表已满")
+                alert.informativeText = AppText.text("请先移除一条收藏。")
+                alert.addButton(withTitle: AppText.text("确认"))
+                alert.beginSheetModal(for: panel, completionHandler: nil)
+            }
+        } catch { notice = .init(AppText.errorDescription(error)) }
+    }
+
+    func removeFavorite(_ clip: ClipSummary) {
+        guard let store else { return }
+        do {
+            try store.removeFavorite(clip.id)
+        } catch { notice = .init(AppText.errorDescription(error)) }
+        do {
+            try refreshFavoritesAfterRemoval(from: store)
+        } catch {
+            notice = .init(AppText.errorDescription(error))
+        }
+    }
+
+    private func refreshFavoritesAfterRemoval(from store: HistoryStore) throws {
+        let available = try store.favorites()
+        let referenced = Set(history.map(\.id)).union(available.map { $0.clip.id })
+        let removed = Set(favorites.map { $0.clip.id }).subtracting(referenced)
+        favorites = available
+        if !removed.isEmpty {
+            stack.removeAll { removed.contains($0.clip.id) }
+            previewCache.remove(removed)
+            closeStackIfFinished()
+        }
+        if let editingFavoriteNoteID, favorite(for: editingFavoriteNoteID) == nil { cancelFavoriteNote() }
+        if !filtered.contains(where: { $0.id == selected }) { selected = filtered.first?.id }
+    }
+
+    func editFavoriteNote(_ clip: ClipSummary) {
+        guard showingFavorites, editingFavoriteNoteID != clip.id, commitFavoriteNote(),
+              let favorite = favorite(for: clip.id) else { return }
+        selected = clip.id
+        favoriteNoteDraft = favorite.note
+        editingFavoriteNoteID = clip.id
+    }
+
+    func cancelFavoriteNote() {
+        editingFavoriteNoteID = nil
+        historyFocusRequest += 1
+    }
+
+    @discardableResult
+    func commitFavoriteNote(restoreSearchFocus: Bool = false) -> Bool {
+        guard let id = editingFavoriteNoteID else { return true }
+        if let editor = historyPanel?.firstResponder as? NSTextView, editor.hasMarkedText() {
+            editor.unmarkText()
+        }
+        let note = favoriteNoteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let favorite = favorite(for: id), favorite.note != note, !saveFavoriteNote(note, for: favorite.clip) { return false }
+        editingFavoriteNoteID = nil
+        if restoreSearchFocus { historyFocusRequest += 1 }
+        return true
+    }
+
+    @discardableResult
+    func saveFavoriteNote(_ text: String, for clip: ClipSummary) -> Bool {
+        guard let store else { return false }
+        do {
+            try store.updateFavoriteNote(text, for: clip.id)
+            favorites = try store.favorites()
+            if !filtered.contains(where: { $0.id == selected }) { selected = filtered.first?.id }
+            return true
+        } catch {
+            notice = .init(AppText.errorDescription(error))
+            return false
+        }
     }
 
     private func reloadAfterError(_ error: Error) {
@@ -833,6 +1025,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func intercept(_ event: CGEvent) -> Bool {
         guard historyPanel?.isVisible != true, let front = frontApplication() else { return false }
+        if stackPanel?.isKeyWindow == true, shortcuts[.saveFavorite]?.matches(event) == true { return false }
         let pid = front.processIdentifier
         let isRepeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if finderCutEnabled, accessibilityTrusted, finderMoves.handle(event, in: front, shortcuts: shortcuts) {

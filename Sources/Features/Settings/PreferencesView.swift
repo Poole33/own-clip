@@ -36,7 +36,8 @@ struct PreferencesView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SettingsFooter(updates: model.updates, checkForUpdates: model.checkForUpdates)
+            SettingsFooter(updates: model.updates, checkForUpdates: model.checkForUpdates,
+                           installUpdate: model.installAvailableUpdate)
         }
         .environment(\.locale, AppText.locale)
         .ignoresSafeArea(.container, edges: .top)
@@ -235,12 +236,13 @@ struct PreferencesView: View {
 private struct SettingsFooter: View {
     @ObservedObject var updates: UpdateService
     let checkForUpdates: () -> Void
+    let installUpdate: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
             VersionCheckButton(version: updates.currentVersion, isEnabled: updates.state == .idle, action: checkForUpdates)
                 .fixedSize()
-            updateProgress
+            updateControl
             Spacer()
             Button(AppText.text("退出 OwnClip")) { NSApp.terminate(nil) }
                 .buttonStyle(.bordered)
@@ -250,24 +252,37 @@ private struct SettingsFooter: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    @ViewBuilder private var updateProgress: some View {
+    @ViewBuilder private var updateControl: some View {
         switch updates.state {
         case .idle:
-            EmptyView()
-        case .downloading(let progress):
-            ZStack {
-                Circle().strokeBorder(.secondary.opacity(0.22), lineWidth: 2)
-                Circle().inset(by: 1).trim(from: 0, to: progress)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+            if let release = updates.availableRelease {
+                let label = AppText.format("更新到 v%@", release.version)
+                Button(action: installUpdate) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 16))
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(label)
+                .help(label)
             }
-            .frame(width: 15, height: 15)
-            .accessibilityElement()
+        case .downloading(let progress):
+            HStack(spacing: 4) {
+                ZStack {
+                    Circle().strokeBorder(.secondary.opacity(0.22), lineWidth: 2)
+                    Circle().inset(by: 1).trim(from: 0, to: progress)
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 15, height: 15)
+                .frame(width: 22)
+                Text(progress, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(AppText.text("正在下载更新"))
             .accessibilityValue(progress.formatted(.percent.precision(.fractionLength(0))))
-            Text(progress, format: .percent.precision(.fractionLength(0)))
-                .monospacedDigit()
-                .accessibilityHidden(true)
         case .checking:
             Text(AppText.text("正在检查…"))
         case .verifying:

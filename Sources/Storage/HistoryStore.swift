@@ -9,7 +9,17 @@ struct HistoryError: LocalizedError {
     var errorDescription: String? { message.text }
 }
 
+struct Favorite {
+    let clip: ClipSummary
+    let note: String
+}
+
+enum FavoriteSaveResult: Equatable {
+    case added, alreadySaved, full
+}
+
 final class HistoryStore {
+    static let favoriteLimit = 30
     let directory: URL
     private let contents: URL
     private let decoder = PropertyListDecoder()
@@ -40,6 +50,12 @@ final class HistoryStore {
                     summary BLOB NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS clips_by_date ON clips(captured DESC);
+                CREATE TABLE IF NOT EXISTS favorites (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    added REAL NOT NULL,
+                    summary BLOB NOT NULL,
+                    note TEXT NOT NULL DEFAULT ''
+                );
                 """)
             try reclaimOrphans()
         } catch {
@@ -108,6 +124,80 @@ final class HistoryStore {
         try decoder.decode(ClipboardPayload.self, from: Data(contentsOf: file(for: id), options: .mappedIfSafe))
     }
 
+    func favorites() throws -> [Favorite] {
+        try statement("SELECT summary, note FROM favorites ORDER BY added DESC, rowid DESC") { query in
+            var favorites: [Favorite] = []
+            while true {
+                switch sqlite3_step(query) {
+                case SQLITE_ROW:
+                    guard let bytes = sqlite3_column_blob(query, 0), let note = sqlite3_column_text(query, 1) else {
+                        throw databaseError()
+                    }
+                    let summary = Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0)))
+                    let noteBytes = UnsafeBufferPointer(start: note, count: Int(sqlite3_column_bytes(query, 1)))
+                    favorites.append(Favorite(clip: try decoder.decode(ClipSummary.self, from: summary),
+                                              note: String(decoding: noteBytes, as: UTF8.self)))
+                case SQLITE_DONE:
+                    return favorites
+                default:
+                    throw databaseError()
+                }
+            }
+        }
+    }
+
+    func saveFavorite(_ clip: ClipSummary) throws -> FavoriteSaveResult {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let ids = try statement("SELECT id FROM favorites", identifiers)
+            let result: FavoriteSaveResult
+            if ids.contains(clip.id) {
+                result = .alreadySaved
+            } else if ids.count >= Self.favoriteLimit {
+                result = .full
+            } else {
+                guard try statement("SELECT id FROM clips WHERE id = ?", { query in
+                    try bind(clip.id, to: query, at: 1)
+                    return try !identifiers(in: query).isEmpty
+                }), try file(for: clip.id).checkResourceIsReachable() else {
+                    throw HistoryError(message: AppText.text("这条记录已不可用。"))
+                }
+                try statement("INSERT INTO favorites (id, added, summary) VALUES (?, ?, ?)") { query in
+                    try bind(clip.id, to: query, at: 1)
+                    guard sqlite3_bind_double(query, 2, Date().timeIntervalSince1970) == SQLITE_OK else { throw databaseError() }
+                    try encoder.encode(clip).withUnsafeBytes { buffer in
+                        guard sqlite3_bind_blob(query, 3, buffer.baseAddress, Int32(buffer.count), sqliteTransient) == SQLITE_OK else {
+                            throw databaseError()
+                        }
+                    }
+                    try finish(query)
+                }
+                result = .added
+            }
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func updateFavoriteNote(_ note: String, for id: String) throws {
+        try statement("UPDATE favorites SET note = ? WHERE id = ?") { query in
+            try bind(note, to: query, at: 1)
+            try bind(id, to: query, at: 2)
+            try finish(query)
+        }
+    }
+
+    func removeFavorite(_ id: String) throws {
+        try statement("DELETE FROM favorites WHERE id = ?") { query in
+            try bind(id, to: query, at: 1)
+            try finish(query)
+        }
+        try removeFiles([id])
+    }
+
     func remove(_ id: String) throws {
         try statement("DELETE FROM clips WHERE id = ?") { query in
             try bind(id, to: query, at: 1)
@@ -145,7 +235,7 @@ final class HistoryStore {
     }
 
     private func reclaimOrphans() throws {
-        let knownIDs = try statement("SELECT id FROM clips", identifiers)
+        let knownIDs = try statement("SELECT id FROM clips UNION SELECT id FROM favorites", identifiers)
         let urls = try FileManager.default.contentsOfDirectory(at: contents, includingPropertiesForKeys: nil)
         for url in urls where url.pathExtension == "clip" && !knownIDs.contains(url.deletingPathExtension().lastPathComponent) {
             try FileManager.default.removeItem(at: url)
@@ -155,9 +245,12 @@ final class HistoryStore {
     private func removeFiles(_ ids: Set<String>) throws {
         var firstFailure: Error?
         for id in ids {
-            let url = file(for: id)
             do {
-                try FileManager.default.removeItem(at: url)
+                let referenced = try statement("SELECT id FROM clips WHERE id = ?1 UNION ALL SELECT id FROM favorites WHERE id = ?1") { query in
+                    try bind(id, to: query, at: 1)
+                    return try !identifiers(in: query).isEmpty
+                }
+                if !referenced { try FileManager.default.removeItem(at: file(for: id)) }
             } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
                 continue
             } catch {
@@ -191,7 +284,7 @@ final class HistoryStore {
     }
 
     private func bind(_ value: String, to query: OpaquePointer, at index: Int32) throws {
-        guard sqlite3_bind_text(query, index, value, -1, sqliteTransient) == SQLITE_OK else { throw databaseError() }
+        guard sqlite3_bind_text(query, index, value, Int32(value.utf8.count), sqliteTransient) == SQLITE_OK else { throw databaseError() }
     }
 
     private func execute(_ sql: String) throws {

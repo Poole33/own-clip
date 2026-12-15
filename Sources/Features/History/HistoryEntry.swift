@@ -4,10 +4,12 @@ import SwiftUI
 struct HistoryEntry: View {
     @ObservedObject var model: AppController
     let clip: ClipSummary
+    let favorite: Favorite?
     let shortcut: String?
     let isSelected: Bool
     let horizontal: Bool
     @ViewState private var thumbnail: NSImage?
+    @FocusState private var noteFocused: Bool
 
     private var textColor: Color {
         PanelStyle.text(isSelected: isSelected)
@@ -27,7 +29,7 @@ struct HistoryEntry: View {
                 .fill(PanelStyle.background(isSelected: isSelected, isCard: horizontal))
         }
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: model.editingFavoriteNoteID == clip.id ? .contain : .combine)
         .task(id: clip.id) { thumbnail = await model.thumbnail(for: clip) }
     }
 
@@ -36,6 +38,8 @@ struct HistoryEntry: View {
             HStack(spacing: 5) {
                 Label(clip.kind.label, systemImage: clip.kind.symbol)
                     .lineLimit(1)
+                    .fixedSize()
+                favoriteDetail
                 Spacer(minLength: 2)
                 keyBadge
             }
@@ -62,13 +66,58 @@ struct HistoryEntry: View {
             visual.frame(width: 38, height: 34).clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 3) {
                 Text(clip.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Text("\(clip.kind.label) · \(meta)").font(.system(size: 10)).foregroundStyle(detailColor).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(clip.kind.label).fixedSize()
+                    favoriteDetail
+                    Text("· \(meta)").lineLimit(1)
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(detailColor)
             }
             Spacer(minLength: 7)
             keyBadge
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
+    }
+
+    @ViewBuilder private var favoriteDetail: some View {
+        if model.showingFavorites {
+            let isEditing = model.editingFavoriteNoteID == clip.id
+            let note = favorite?.note ?? ""
+            if isEditing || !note.isEmpty {
+                HStack(spacing: 7) {
+                    Rectangle()
+                        .fill(detailColor.opacity(0.45))
+                        .frame(width: 1, height: 8)
+                        .accessibilityHidden(true)
+                    if isEditing {
+                        TextField(AppText.text("备注"), text: $model.favoriteNoteDraft)
+                            .textFieldStyle(.plain)
+                            .foregroundStyle(textColor)
+                            .frame(minWidth: 45)
+                            .focused($noteFocused)
+                            .onSubmit { model.commitFavoriteNote(restoreSearchFocus: true) }
+                            .onChange(of: noteFocused) { _, focused in
+                                if !focused, model.editingFavoriteNoteID == clip.id { model.commitFavoriteNote() }
+                            }
+                            .task { noteFocused = true }
+                    } else {
+                        Button { model.editFavoriteNote(clip) } label: {
+                            Text(note).lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .help(note)
+                        .accessibilityHint(AppText.text("编辑备注"))
+                    }
+                }
+                .padding(.leading, 2)
+            }
+        } else if favorite != nil {
+            Image(systemName: "bookmark.fill")
+                .accessibilityLabel(AppText.text("已收藏"))
+                .help(AppText.text("已收藏"))
+        }
     }
 
     private var visual: some View {

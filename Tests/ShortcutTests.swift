@@ -5,6 +5,9 @@ extension SmokeTests {
     static func testShortcuts() throws {
         var settings = ShortcutSettings()
         try check(settings[.pastePlain]?.label == "⌘Return" && settings[.quick10]?.label == "⌘0", "Wrong default shortcut")
+        try check(settings[.openFavorites]?.label == "⇧⌘F" && ShortcutAction.globalActions.contains(.openFavorites)
+                  && settings[.saveFavorite]?.label == "⌘F" && ShortcutAction.saveFavorite.scope == .panel,
+                  "Favorites shortcuts have the wrong defaults or scope")
         let keypad = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .numericPad],
                                      timestamp: 0, windowNumber: 0, context: nil, characters: "\u{3}",
                                      charactersIgnoringModifiers: "\u{3}", isARepeat: false, keyCode: 76)

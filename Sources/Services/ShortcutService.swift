@@ -21,7 +21,15 @@ final class ShortcutService: ObservableObject {
         if let data = preferences.data(forKey: "shortcuts"), let decoded = try? JSONDecoder().decode(ShortcutSettings.self, from: data) {
             bindings = decoded
         }
-        let failures = globals.installIndividually(bindings)
+        // Give previously configured shortcuts priority over defaults introduced by Favorites.
+        var conflicts: [ShortcutAction] = []
+        for action in [ShortcutAction.openFavorites, .saveFavorite] where bindings.custom[action] == nil {
+            if let binding = bindings[action], bindings.conflict(for: action, binding: binding) != nil {
+                bindings.change(action, to: nil)
+                conflicts.append(action)
+            }
+        }
+        let failures = conflicts + globals.installIndividually(bindings)
         if !failures.isEmpty {
             error = .init(AppText.format("无法注册：%@。可在设置里改键。", failures.map(\.title).joined(separator: AppText.listSeparator)))
         }
@@ -37,7 +45,7 @@ final class ShortcutService: ObservableObject {
             error = .init(AppText.text("Esc 和 ⌘W 保留用于取消或关闭当前窗口。请选择其他快捷键。"))
             return
         }
-        if let binding, binding.modifiers == 0, [.stackPaste, .stackReverse, .finderCut, .finderMove].contains(action),
+        if let binding, binding.modifiers == 0, [.stackPaste, .stackReverse, .finderCut, .finderMove, .saveFavorite].contains(action),
            !binding.isFunctionKey {
             error = .init(AppText.text("这项操作需要修饰键或 F1–F20，避免截获正在输入的文字。"))
             return
@@ -62,7 +70,7 @@ final class ShortcutService: ObservableObject {
     }
 
     func restoreAll() {
-        applyShortcuts(ShortcutSettings(), globalsToUpdate: [.openHistory, .openStack])
+        applyShortcuts(ShortcutSettings(), globalsToUpdate: ShortcutAction.globalActions)
     }
 
     private func applyShortcuts(_ proposed: ShortcutSettings, globalsToUpdate: [ShortcutAction]) {

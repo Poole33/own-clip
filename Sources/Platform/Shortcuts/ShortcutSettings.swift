@@ -25,8 +25,10 @@ enum ShortcutAction: Int, Codable, CaseIterable, Identifiable {
     case paste, pastePlain, previous, next, left, right, close
     case quick1, quick2, quick3, quick4, quick5, quick6, quick7, quick8, quick9, quick10
     case stackPaste, stackReverse, finderCut, finderMove
+    case openFavorites, saveFavorite
 
     var id: Int { rawValue }
+    static var globalActions: [Self] { allCases.filter { $0.scope == .global } }
 
     var quickIndex: Int? {
         guard (Self.quick1.rawValue...Self.quick10.rawValue).contains(rawValue) else { return nil }
@@ -35,9 +37,9 @@ enum ShortcutAction: Int, Codable, CaseIterable, Identifiable {
 
     var scope: ShortcutScope {
         switch self {
-        case .openHistory, .openStack: .global
+        case .openHistory, .openStack, .openFavorites: .global
         case .paste, .pastePlain, .quick1, .quick2, .quick3, .quick4, .quick5, .quick6, .quick7, .quick8, .quick9, .quick10: .historyPanel
-        case .previous, .next, .left, .right, .close: .panel
+        case .previous, .next, .left, .right, .close, .saveFavorite: .panel
         case .stackPaste, .stackReverse: .stack
         case .finderCut, .finderMove: .finder
         }
@@ -47,6 +49,8 @@ enum ShortcutAction: Int, Codable, CaseIterable, Identifiable {
         if let index = quickIndex { return AppText.format("粘贴第 %@ 条", index + 1) }
         switch self {
         case .openHistory: return AppText.History.open
+        case .openFavorites: return AppText.text("打开收藏列表")
+        case .saveFavorite: return AppText.text("加入收藏列表")
         case .openStack: return AppText.SequentialPaste.open
         case .paste: return AppText.text("粘贴")
         case .pastePlain: return AppText.text("粘贴为纯文本")
@@ -71,6 +75,8 @@ enum ShortcutAction: Int, Codable, CaseIterable, Identifiable {
         }
         switch self {
         case .openHistory: return KeyBinding(kVK_ANSI_V, [.command, .shift], label: "V")
+        case .openFavorites: return KeyBinding(kVK_ANSI_F, [.command, .shift], label: "F")
+        case .saveFavorite: return KeyBinding(kVK_ANSI_F, .command, label: "F")
         case .openStack: return KeyBinding(kVK_ANSI_C, [.command, .shift], label: "C")
         case .paste: return KeyBinding(kVK_Return, label: "Return")
         case .pastePlain: return KeyBinding(kVK_Return, .command, label: "Return")

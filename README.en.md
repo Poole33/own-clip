@@ -6,7 +6,7 @@
 
 **A native clipboard tool for the macOS menu bar.**
 
-Find earlier clipboard items, paste several items in order, and move Finder files with `⌘X` and `⌘V`.
+Find earlier clipboard items, save favorites, paste several items in order, and move Finder files with `⌘X` and `⌘V`.
 
 Free to use, with publicly available source code. Requires macOS 14 or later.
 
@@ -17,7 +17,7 @@ Free to use, with publicly available source code. Requires macOS 14 or later.
 
 [Download the latest release](https://github.com/Poole33/own-clip/releases/latest) · [Interactive demo (Chinese)](https://poole33.github.io/) · [简体中文](README.md)
 
-[Installation](#installation) · [Features](#features) · [Design principles](#design-principles) · [User guide (Chinese)](docs/usage.md) · [Developer guide (Chinese)](docs/development.md)
+[Installation](#installation) · [Features](#features) · [Keyboard shortcuts](#keyboard-shortcuts) · [User guide (Chinese)](docs/usage.md) · [Developer guide (Chinese)](docs/development.md)
 
 </div>
 
@@ -26,7 +26,7 @@ Free to use, with publicly available source code. Requires macOS 14 or later.
 OwnClip requires **macOS 14 or later**. Download the DMG for your Mac. Choose `arm64` for Apple silicon (M-series) or `x86_64` for Intel. [GitHub Releases](https://github.com/Poole33/own-clip/releases/latest)
 
 1. Open the DMG, drag `OwnClip.app` into Applications, and launch it from there.
-2. Follow OwnClip’s prompts to grant paste access in **System Settings → Privacy & Security**. When OwnClip confirms access, choose **Restart Now**.
+2. Follow OwnClip’s prompts to allow automatic paste in **System Settings → Privacy & Security → Accessibility**. When OwnClip confirms access, choose **Restart Now**.
 3. If prompted, allow clipboard access so OwnClip can record history. Enable Input Monitoring if prompted when using Sequential Paste.
 
 > [!NOTE]
@@ -38,17 +38,25 @@ In Notes, copy two snippets separately and leave the cursor in an editable area.
 
 ## Features
 
+The features below reflect the current source code. See [GitHub Releases](https://github.com/Poole33/own-clip/releases/latest) for available installers.
+
 ### Clipboard History
 
-Press `⌘⇧V` to open Clipboard History. History includes text, rich text, images, files, and more. Search by text, filename, or source app. Press `Return` to paste the selected item into the previous app, or `⌘Return` to paste as plain text.
+Press `⌘⇧V` to open Clipboard History. It supports plain text, rich text (RTF, RTFD, and HTML), links, images, videos, files, and colors. Search by content, filename, source app, or item type. Press `Return` to paste the selected item into the app you were using, or `⌘Return` to paste as plain text.
 
 In Settings, you can show history as a strip along the bottom of the screen or as a floating list.
+
+### Favorites
+
+Select an item in Clipboard History or Sequential Paste and press `⌘F` to save it. Press `⌘⇧F` to open Favorites, or use the clock and bookmark buttons by the search field to switch between History and Favorites. Right-click a favorite to add a note you can search for later.
+
+You can save up to **30 favorites**. They stay available when history expires or you clear it manually.
 
 ### Sequential Paste
 
 Press `⌘⇧C` to open Sequential Paste, then copy several items in a row. Put the cursor in the target app and press `⌘V` to paste one item at a time. This works well for filling forms or organizing notes.
 
-Choose **Remove after use** or **Loop**. You can reverse the order and add items from Clipboard History. When you close Sequential Paste, `⌘V` returns to normal paste.
+Choose **Remove after use** or **Loop**, or reverse the order. To add an item from History or Favorites, right-click it and choose **Add to Sequential Paste**. **Plain text** is on by default. Turn it off to preserve text formatting. When you close Sequential Paste, `⌘V` returns to normal paste.
 
 ### Cut files in Finder
 
@@ -60,11 +68,13 @@ When editing text or a filename, `⌘X` still performs the standard macOS cut ac
 
 | Action | Default shortcut | Where it works |
 | --- | --- | --- |
-| Open Clipboard History | `⌘⇧V` | Global |
+| Open or close Clipboard History | `⌘⇧V` | Global |
+| Open or close Favorites | `⌘⇧F` | Global |
 | Open Sequential Paste | `⌘⇧C` | Global |
-| Paste the selected item | `Return` | Clipboard History |
-| Paste as plain text | `⌘Return` | Clipboard History |
-| Paste items 1 through 10 in the current results | `⌘1` through `⌘0` | Clipboard History |
+| Save the selected item to Favorites | `⌘F` | History, Sequential Paste |
+| Paste the selected item | `Return` | History, Favorites |
+| Paste as plain text | `⌘Return` | History, Favorites |
+| Paste items 1 through 10 in the current results | `⌘1` through `⌘0` | History, Favorites |
 | Paste the next item | `⌘V` | While Sequential Paste is active |
 | Close the current window | `Esc` / `⌘W` | OwnClip windows |
 | Mark files for moving / Move to the destination | `⌘X` / `⌘V` | When Finder file cutting is enabled |
@@ -73,11 +83,15 @@ Customize shortcuts in **Settings → Shortcuts**. `Esc` and `⌘W` remain stand
 
 ## Local storage
 
-Clipboard history stays on your Mac. The main features work offline and require no account. OwnClip contacts GitHub Releases to check for updates. The request fetches release information and contains no clipboard data.
+Clipboard history and favorites stay on your Mac. Clipboard features work offline and require no account. OwnClip uses GitHub Releases to fetch release information and update packages.
 
-- History is stored in `~/Library/Application Support/OwnClip`.
+- History and favorites are stored in `~/Library/Application Support/OwnClip`.
 - History is kept for **1 day** by default. Choose **1–7 days** or clear it manually in Settings.
 - Files copied in Finder, including videos, are stored as references to their originals. Images and videos copied as clipboard data are stored locally. OwnClip lets you know if a referenced file is unavailable.
+
+## In-app updates
+
+Choose **Check for Updates…** from the OwnClip menu bar menu, or click the version number at the bottom left of Settings. When a new version is available, click its version number in the menu or the download button in Settings. For updates that support in-app installation, OwnClip shows download progress and restarts after verifying and installing the update. You can also download a DMG from the release page to update manually. [GitHub Releases](https://github.com/Poole33/own-clip/releases/latest)
 
 ## Design principles
 

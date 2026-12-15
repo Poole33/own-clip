@@ -24,7 +24,7 @@ struct HistoryView: View {
             } else {
                 results(clips)
             }
-            footer
+            footer(visibleCount: clips.count)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PanelBackground(fullWidth: horizontal))
@@ -227,7 +227,7 @@ struct HistoryView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(visibleCount: Int) -> some View {
         HStack(spacing: 10) {
             if let notice = model.notice {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
@@ -253,7 +253,7 @@ struct HistoryView: View {
                     .monospacedDigit()
                     .fixedSize()
             } else if model.directPaste, model.notice == nil {
-                Text(AppText.format("%@ 条记录", model.filtered.count))
+                Text(AppText.format("%@ 条记录", visibleCount))
             }
         }
         .font(.system(size: 11))

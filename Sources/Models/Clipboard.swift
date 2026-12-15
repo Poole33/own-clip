@@ -17,6 +17,19 @@ private let stringType = NSPasteboard.PasteboardType.string.rawValue
 private let colorType = NSPasteboard.PasteboardType.color.rawValue
 private let urlType = UTType.url.identifier
 
+private enum RichTextFormat {
+    case rtf, rtfd, html
+
+    init?(pasteboardType: String) {
+        switch pasteboardType {
+        case NSPasteboard.PasteboardType.rtf.rawValue: self = .rtf
+        case NSPasteboard.PasteboardType.rtfd.rawValue, "com.apple.flat-rtfd": self = .rtfd
+        case NSPasteboard.PasteboardType.html.rawValue: self = .html
+        default: return nil
+        }
+    }
+}
+
 struct ClipboardRepresentation: Codable {
     let type: String
     let data: Data
@@ -42,10 +55,8 @@ struct ClipboardPayload: Codable {
     }
 
     private static func isSupported(_ type: String) -> Bool {
-        let explicit = [fileType, stringType, colorType, NSPasteboard.PasteboardType.html.rawValue,
-                        NSPasteboard.PasteboardType.rtf.rawValue, NSPasteboard.PasteboardType.rtfd.rawValue,
-                        urlType, "com.apple.flat-rtfd", "public.pdf"]
-        if explicit.contains(type) { return true }
+        let explicit = [fileType, stringType, colorType, urlType, "public.pdf"]
+        if explicit.contains(type) || RichTextFormat(pasteboardType: type) != nil { return true }
         guard let utType = UTType(type) else { return false }
         return utType.conforms(to: .image) || utType.conforms(to: .movie)
             || utType.conforms(to: .video) || utType.conforms(to: .plainText)
@@ -114,15 +125,14 @@ struct ClipboardPayload: Codable {
             }
         }
         for entry in item {
-            switch entry.type {
-            case NSPasteboard.PasteboardType.rtf.rawValue:
+            guard let format = RichTextFormat(pasteboardType: entry.type) else { continue }
+            switch format {
+            case .rtf:
                 if let text = NSAttributedString(rtf: entry.data, documentAttributes: nil)?.string { return text }
-            case NSPasteboard.PasteboardType.rtfd.rawValue, "com.apple.flat-rtfd":
+            case .rtfd:
                 if let text = NSAttributedString(rtfd: entry.data, documentAttributes: nil)?.string { return text }
-            case NSPasteboard.PasteboardType.html.rawValue:
+            case .html:
                 if let html = String(data: entry.data, encoding: .utf8) { return Self.stripHTML(html) }
-            default:
-                continue
             }
         }
         return nil
@@ -222,9 +232,7 @@ struct ClipboardPayload: Codable {
         } else {
             let text = plainText ?? "剪贴板内容"
             let isURL = items.joined().contains { $0.type == urlType }
-            let richTypes = [NSPasteboard.PasteboardType.rtf.rawValue, NSPasteboard.PasteboardType.html.rawValue,
-                             NSPasteboard.PasteboardType.rtfd.rawValue, "com.apple.flat-rtfd"]
-            let isRich = items.joined().contains { richTypes.contains($0.type) }
+            let isRich = items.joined().contains { RichTextFormat(pasteboardType: $0.type) != nil }
             let isWebLink = URL(string: text).map { ["https", "http"].contains($0.scheme ?? "") } == true
             kind = isURL || isWebLink ? .link : (isRich ? .richText : .text)
             let visible = text.trimmingCharacters(in: .whitespacesAndNewlines)

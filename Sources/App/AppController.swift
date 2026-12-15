@@ -5,6 +5,12 @@ import ServiceManagement
 import SwiftUI
 
 final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
+    private struct StackPasteRequest {
+        let target: pid_t
+        let fallback: KeyBinding
+        let plainText: Bool
+    }
+
     @Published private(set) var history: [ClipSummary] = []
     @Published private(set) var favorites: [Favorite] = []
     @Published private(set) var showingFavorites = false
@@ -90,7 +96,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     private var windowObserver: NSObjectProtocol?
     private var lastApplication: NSRunningApplication?
     private var historyTarget: NSRunningApplication?
-    private var queuedPastes: [(target: pid_t, fallback: KeyBinding, plainText: Bool)] = []
+    private var queuedPastes: [StackPasteRequest] = []
     private var pasteScheduled = false
     private var pasteRestartPromptPending = false
     private var showingUpdateAlert = false
@@ -139,55 +145,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         contextKeys.onKeyDown = { [weak self] event in self?.intercept(event) == true }
         refreshPermissions()
         refreshLoginItemStatus()
-        localEvents = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self else { return event }
-            if event.type == .keyDown { return handleLocalKey(event) ? nil : event }
-            return handleNoteClick(event) ? event : nil
-        }
-        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, let panel = historyPanel, panel.isVisible, panel.attachedSheet == nil, !trackingStatusMenu else { return }
-            guard commitFavoriteNote() else { return }
-            let location = NSEvent.mouseLocation
-            guard !panel.frame.contains(location), !menuBar.contains(location),
-                  !(settingsWindow?.isVisible == true && settingsWindow?.frame.contains(location) == true) else { return }
-            hideHistory()
-        }
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-                                                                              object: nil, queue: .main) { [weak self] event in
-            guard let self else { return }
-            #if DEBUG
-            if settingsWindow?.isVisible == true {
-                recordSettingsFocus("workspace.didActivateApplication")
-            }
-            #endif
-            if !trackingStatusMenu, let previous = historyTarget, let front = frontApplication(),
-               front.processIdentifier != previous.processIdentifier, front.bundleIdentifier != "com.apple.controlcenter" {
-                hideHistory()
-            }
-            rememberFrontApp()
-            let active = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            if let active, active.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-                windows.cancelSettingsFocus()
-            }
-            permissions.observeActiveApplication(active?.bundleIdentifier)
-        }
-        windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
-                                                                  object: nil, queue: .main) { [weak self] event in
-            guard let self, event.object as? NSWindow === settingsWindow else { return }
-            #if DEBUG
-            recordSettingsFocus("settings.willClose")
-            #endif
-            windows.cancelSettingsFocus()
-            recording = nil
-            DispatchQueue.main.async { [weak self] in self?.restoreHistoryFocus() }
-        }
-        #if DEBUG
-        windows.startObservingFocus()
-        #endif
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
-        timer.tolerance = 0.05
-        RunLoop.main.add(timer, forMode: .common)
-        pollTimer = timer
+        startMonitoringEvents()
+        startPolling()
         if restartedForPaste || !preferences.bool(forKey: "didShowSettings") || !directPaste {
             preferences.set(true, forKey: "didShowSettings")
             DispatchQueue.main.async { [weak self] in
@@ -244,6 +203,61 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         windows.stopObserving()
+    }
+
+    private func startMonitoringEvents() {
+        localEvents = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .keyDown { return handleLocalKey(event) ? nil : event }
+            return handleNoteClick(event) ? event : nil
+        }
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, let panel = historyPanel, panel.isVisible, panel.attachedSheet == nil, !trackingStatusMenu else { return }
+            guard commitFavoriteNote() else { return }
+            let location = NSEvent.mouseLocation
+            guard !panel.frame.contains(location), !menuBar.contains(location),
+                  !(settingsWindow?.isVisible == true && settingsWindow?.frame.contains(location) == true) else { return }
+            hideHistory()
+        }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                                              object: nil, queue: .main) { [weak self] event in
+            guard let self else { return }
+            #if DEBUG
+            if settingsWindow?.isVisible == true {
+                recordSettingsFocus("workspace.didActivateApplication")
+            }
+            #endif
+            if !trackingStatusMenu, let previous = historyTarget, let front = frontApplication(),
+               front.processIdentifier != previous.processIdentifier, front.bundleIdentifier != "com.apple.controlcenter" {
+                hideHistory()
+            }
+            rememberFrontApp()
+            let active = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if let active, active.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                windows.cancelSettingsFocus()
+            }
+            permissions.observeActiveApplication(active?.bundleIdentifier)
+        }
+        windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                                  object: nil, queue: .main) { [weak self] event in
+            guard let self, event.object as? NSWindow === settingsWindow else { return }
+            #if DEBUG
+            recordSettingsFocus("settings.willClose")
+            #endif
+            windows.cancelSettingsFocus()
+            recording = nil
+            DispatchQueue.main.async { [weak self] in self?.restoreHistoryFocus() }
+        }
+        #if DEBUG
+        windows.startObservingFocus()
+        #endif
+    }
+
+    private func startPolling() {
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
     }
 
     private func connectServices() {
@@ -655,27 +669,33 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             return true
         }
         if window?.sheetParent != nil || window?.attachedSheet != nil { return false }
-        if window === stackPanel, stackPanel?.isVisible == true {
-            if shortcuts[.close]?.matches(event) == true { closeStack(); return true }
-            if shortcuts[.stackReverse]?.matches(event) == true { reverseStack(); return true }
-            if shortcuts[.stackPaste]?.matches(event) == true { pasteNextFromPanel(); return true }
-            if shortcuts[.saveFavorite]?.matches(event) == true {
-                if !event.isARepeat, let entry = stack.entries.first(where: { $0.id == stackSelection }) {
-                    addFavorite(entry.clip, from: stackPanel)
-                }
-                return true
+        if window === stackPanel, stackPanel?.isVisible == true, handleStackKey(event) { return true }
+        guard let window, window === historyPanel, window.isVisible else { return false }
+        return handleHistoryKey(event, in: window)
+    }
+
+    private func handleStackKey(_ event: NSEvent) -> Bool {
+        if shortcuts[.close]?.matches(event) == true { closeStack(); return true }
+        if shortcuts[.stackReverse]?.matches(event) == true { reverseStack(); return true }
+        if shortcuts[.stackPaste]?.matches(event) == true { pasteNextFromPanel(); return true }
+        if shortcuts[.saveFavorite]?.matches(event) == true {
+            if !event.isARepeat, let entry = stack.entries.first(where: { $0.id == stackSelection }) {
+                addFavorite(entry.clip, from: stackPanel)
             }
-            if let action = [ShortcutAction.previous, .next, .left, .right].first(where: { shortcuts[$0]?.matches(event) == true }) {
-                let entries = stack.entries
-                guard !entries.isEmpty else { return true }
-                let offset = action == .previous || action == .left ? -1 : 1
-                let index = entries.firstIndex { $0.id == stackSelection } ?? (offset < 0 ? entries.count : -1)
-                stackSelection = entries[min(entries.count - 1, max(0, index + offset))].id
-                return true
-            }
+            return true
         }
-        guard window === historyPanel, historyPanel?.isVisible == true else { return false }
-        if editingFavoriteNoteID != nil { return false }
+        if let action = [ShortcutAction.previous, .next, .left, .right].first(where: { shortcuts[$0]?.matches(event) == true }) {
+            let offset = action == .previous || action == .left ? -1 : 1
+            if let id = selectionAfterMoving(in: stack.entries, from: stackSelection, by: offset) {
+                stackSelection = id
+            }
+            return true
+        }
+        return false
+    }
+
+    private func handleHistoryKey(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard editingFavoriteNoteID == nil else { return false }
         let exact = ShortcutAction.allCases.first { action in
             (action.scope == .historyPanel || action.scope == .panel) && shortcuts[action]?.matches(event) == true
         }
@@ -700,10 +720,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                 else { removeFavorite(clip) }
             }
         case .previous, .next, .left, .right:
-            if (action == .left || action == .right) && !query.isEmpty && window?.firstResponder is NSTextView {
+            if (action == .left || action == .right) && !query.isEmpty && window.firstResponder is NSTextView {
                 return false
             }
-            moveSelection(by: action == .previous || action == .left ? -1 : 1)
+            let offset = action == .previous || action == .left ? -1 : 1
+            if let id = selectionAfterMoving(in: filtered, from: selected, by: offset) {
+                selected = id
+            }
         default:
             return false
         }
@@ -739,11 +762,11 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         return view.subviews.lazy.compactMap { self.cancelButton(in: $0) }.first
     }
 
-    private func moveSelection(by offset: Int) {
-        let list = filtered
-        guard !list.isEmpty else { return }
-        let position = list.firstIndex { $0.id == selected } ?? (offset < 0 ? list.count : -1)
-        selected = list[min(list.count - 1, max(0, position + offset))].id
+    private func selectionAfterMoving<Entry: Identifiable>(in entries: [Entry], from selection: Entry.ID?,
+                                                           by offset: Int) -> Entry.ID? {
+        guard !entries.isEmpty else { return nil }
+        let position = entries.firstIndex { $0.id == selection } ?? (offset < 0 ? entries.count : -1)
+        return entries[min(entries.count - 1, max(0, position + offset))].id
     }
 
     func shortcutForQuickItem(at index: Int) -> String? {
@@ -860,7 +883,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             closeStackIfFinished()
         }
         if let editingFavoriteNoteID, favorite(for: editingFavoriteNoteID) == nil { cancelFavoriteNote() }
-        if !filtered.contains(where: { $0.id == selected }) { selected = filtered.first?.id }
+        restoreVisibleSelection()
     }
 
     func editFavoriteNote(_ clip: ClipSummary) {
@@ -895,12 +918,17 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         do {
             try store.updateFavoriteNote(text, for: clip.id)
             favorites = try store.favorites()
-            if !filtered.contains(where: { $0.id == selected }) { selected = filtered.first?.id }
+            restoreVisibleSelection()
             return true
         } catch {
             notice = .init(AppText.errorDescription(error))
             return false
         }
+    }
+
+    private func restoreVisibleSelection() {
+        let clips = filtered
+        if !clips.contains(where: { $0.id == selected }) { selected = clips.first?.id }
     }
 
     private func reloadAfterError(_ error: Error) {
@@ -983,7 +1011,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func enqueuePaste(to target: pid_t, fallback: KeyBinding) {
-        queuedPastes.append((target, fallback, stackPlainText))
+        queuedPastes.append(StackPasteRequest(target: target, fallback: fallback, plainText: stackPlainText))
         if !pasteScheduled { performQueuedPaste() }
     }
 
@@ -994,10 +1022,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             return
         }
         pasteScheduled = true
-        let request = queuedPastes.removeFirst()
-        defer {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.performQueuedPaste() }
-        }
+        performStackPaste(queuedPastes.removeFirst())
+        // Keep the panel and event tap in place until the paste queue has drained.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.performQueuedPaste() }
+    }
+
+    private func performStackPaste(_ request: StackPasteRequest) {
         pollClipboard()
         guard frontApplication()?.processIdentifier == request.target else {
             notice = .init(AppText.text("请在目标应用中粘贴。"))
@@ -1019,7 +1049,6 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             showStatus(AppText.text("已放入剪贴板，请手动粘贴"))
         }
         collecting = false
-        // Keep the panel and event tap in place until the paste queue has drained.
         stack.finishPaste(entry)
     }
 

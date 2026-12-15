@@ -76,18 +76,12 @@ final class HistoryStore {
     func history() throws -> [ClipSummary] {
         try statement("SELECT summary FROM clips ORDER BY captured DESC, id") { query in
             var summaries: [ClipSummary] = []
-            while true {
-                switch sqlite3_step(query) {
-                case SQLITE_ROW:
-                    guard let bytes = sqlite3_column_blob(query, 0) else { continue }
-                    let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0)))
-                    summaries.append(try decoder.decode(ClipSummary.self, from: data))
-                case SQLITE_DONE:
-                    return summaries
-                default:
-                    throw databaseError()
-                }
+            try forEachRow(in: query) { row in
+                guard let bytes = sqlite3_column_blob(row, 0) else { return }
+                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+                summaries.append(try decoder.decode(ClipSummary.self, from: data))
             }
+            return summaries
         }
     }
 
@@ -127,22 +121,16 @@ final class HistoryStore {
     func favorites() throws -> [Favorite] {
         try statement("SELECT summary, note FROM favorites ORDER BY added DESC, rowid DESC") { query in
             var favorites: [Favorite] = []
-            while true {
-                switch sqlite3_step(query) {
-                case SQLITE_ROW:
-                    guard let bytes = sqlite3_column_blob(query, 0), let note = sqlite3_column_text(query, 1) else {
-                        throw databaseError()
-                    }
-                    let summary = Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0)))
-                    let noteBytes = UnsafeBufferPointer(start: note, count: Int(sqlite3_column_bytes(query, 1)))
-                    favorites.append(Favorite(clip: try decoder.decode(ClipSummary.self, from: summary),
-                                              note: String(decoding: noteBytes, as: UTF8.self)))
-                case SQLITE_DONE:
-                    return favorites
-                default:
+            try forEachRow(in: query) { row in
+                guard let bytes = sqlite3_column_blob(row, 0), let note = sqlite3_column_text(row, 1) else {
                     throw databaseError()
                 }
+                let summary = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+                let noteBytes = UnsafeBufferPointer(start: note, count: Int(sqlite3_column_bytes(row, 1)))
+                favorites.append(Favorite(clip: try decoder.decode(ClipSummary.self, from: summary),
+                                          note: String(decoding: noteBytes, as: UTF8.self)))
             }
+            return favorites
         }
     }
 
@@ -262,12 +250,19 @@ final class HistoryStore {
 
     private func identifiers(in query: OpaquePointer) throws -> Set<String> {
         var ids: Set<String> = []
+        try forEachRow(in: query) { row in
+            if let value = sqlite3_column_text(row, 0) { ids.insert(String(cString: value)) }
+        }
+        return ids
+    }
+
+    private func forEachRow(in query: OpaquePointer, _ read: (OpaquePointer) throws -> Void) throws {
         while true {
             switch sqlite3_step(query) {
             case SQLITE_ROW:
-                if let value = sqlite3_column_text(query, 0) { ids.insert(String(cString: value)) }
+                try read(query)
             case SQLITE_DONE:
-                return ids
+                return
             default:
                 throw databaseError()
             }

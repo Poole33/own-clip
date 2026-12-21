@@ -41,7 +41,7 @@ struct PreferencesView: View {
         }
         .environment(\.locale, AppText.locale)
         .ignoresSafeArea(.container, edges: .top)
-        .background { NativeScrollBehavior(mode: .verticalIndicators) }
+        .background { NativeScrollBehavior() }
     }
 
     private var general: some View {

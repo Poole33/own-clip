@@ -19,9 +19,23 @@ enum FavoriteSaveResult: Equatable {
 }
 
 final class HistoryStore {
+    private enum OrderedTable: String, CaseIterable {
+        case clips, favorites
+
+        var dateOrder: String {
+            switch self {
+            case .clips: return "captured DESC, id"
+            case .favorites: return "added DESC, rowid DESC"
+            }
+        }
+
+        var displayOrder: String { "sort_order DESC, \(dateOrder)" }
+    }
+
     static let favoriteLimit = 30
     let directory: URL
     private let contents: URL
+    private let queue = DispatchQueue(label: "local.ownclip.history")
     private let decoder = PropertyListDecoder()
     private let encoder = PropertyListEncoder()
     private var database: OpaquePointer?
@@ -57,6 +71,7 @@ final class HistoryStore {
                     note TEXT NOT NULL DEFAULT ''
                 );
                 """)
+            try prepareOrdering()
             try reclaimOrphans()
         } catch {
             sqlite3_close(database)
@@ -74,83 +89,92 @@ final class HistoryStore {
     }
 
     func history() throws -> [ClipSummary] {
-        try statement("SELECT summary FROM clips ORDER BY captured DESC, id") { query in
-            var summaries: [ClipSummary] = []
-            try forEachRow(in: query) { row in
-                guard let bytes = sqlite3_column_blob(row, 0) else { return }
-                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
-                summaries.append(try decoder.decode(ClipSummary.self, from: data))
+        try queue.sync {
+            try statement("SELECT summary FROM clips ORDER BY \(OrderedTable.clips.displayOrder)") { query in
+                var summaries: [ClipSummary] = []
+                try forEachRow(in: query) { row in
+                    guard let bytes = sqlite3_column_blob(row, 0) else { return }
+                    let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+                    summaries.append(try decoder.decode(ClipSummary.self, from: data))
+                }
+                return summaries
             }
-            return summaries
         }
     }
 
     func save(_ payload: ClipboardPayload, summary: ClipSummary) throws {
-        let location = file(for: summary.id)
-        let needsFile = !FileManager.default.fileExists(atPath: location.path)
-        if needsFile {
-            try encoder.encode(payload).write(to: location, options: [.atomic])
-        }
-        do {
-            let bytes = try encoder.encode(summary)
-            try statement("""
-                INSERT INTO clips (id, captured, summary) VALUES (?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET captured = excluded.captured, summary = excluded.summary
-                """) { query in
-                try bind(summary.id, to: query, at: 1)
-                guard sqlite3_bind_double(query, 2, summary.date.timeIntervalSince1970) == SQLITE_OK else {
-                    throw databaseError()
-                }
-                try bytes.withUnsafeBytes { buffer in
-                    guard sqlite3_bind_blob(query, 3, buffer.baseAddress, Int32(buffer.count), sqliteTransient) == SQLITE_OK else {
+        try queue.sync {
+            let location = file(for: summary.id)
+            let needsFile = !FileManager.default.fileExists(atPath: location.path)
+            if needsFile {
+                try encoder.encode(payload).write(to: location, options: [.atomic])
+            }
+            do {
+                let bytes = try encoder.encode(summary)
+                try statement("""
+                    INSERT INTO clips (id, captured, summary, sort_order)
+                    VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM clips))
+                    ON CONFLICT(id) DO UPDATE SET captured = excluded.captured, summary = excluded.summary,
+                        sort_order = excluded.sort_order
+                    """) { query in
+                    try bind(summary.id, to: query, at: 1)
+                    guard sqlite3_bind_double(query, 2, summary.date.timeIntervalSince1970) == SQLITE_OK else {
                         throw databaseError()
                     }
+                    try bytes.withUnsafeBytes { buffer in
+                        guard sqlite3_bind_blob(query, 3, buffer.baseAddress, Int32(buffer.count), sqliteTransient) == SQLITE_OK else {
+                            throw databaseError()
+                        }
+                    }
+                    try finish(query)
                 }
-                try finish(query)
+            } catch {
+                if needsFile { try? FileManager.default.removeItem(at: location) }
+                throw error
             }
-        } catch {
-            if needsFile { try? FileManager.default.removeItem(at: location) }
-            throw error
         }
     }
 
     func read(_ id: String) throws -> ClipboardPayload {
-        try decoder.decode(ClipboardPayload.self, from: Data(contentsOf: file(for: id), options: .mappedIfSafe))
+        try queue.sync {
+            try decoder.decode(ClipboardPayload.self, from: Data(contentsOf: file(for: id), options: .mappedIfSafe))
+        }
     }
 
     func favorites() throws -> [Favorite] {
-        try statement("SELECT summary, note FROM favorites ORDER BY added DESC, rowid DESC") { query in
-            var favorites: [Favorite] = []
-            try forEachRow(in: query) { row in
-                guard let bytes = sqlite3_column_blob(row, 0), let note = sqlite3_column_text(row, 1) else {
-                    throw databaseError()
+        try queue.sync {
+            try statement("SELECT summary, note FROM favorites ORDER BY \(OrderedTable.favorites.displayOrder)") { query in
+                var favorites: [Favorite] = []
+                try forEachRow(in: query) { row in
+                    guard let bytes = sqlite3_column_blob(row, 0), let note = sqlite3_column_text(row, 1) else {
+                        throw databaseError()
+                    }
+                    let summary = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+                    let noteBytes = UnsafeBufferPointer(start: note, count: Int(sqlite3_column_bytes(row, 1)))
+                    favorites.append(Favorite(clip: try decoder.decode(ClipSummary.self, from: summary),
+                                              note: String(decoding: noteBytes, as: UTF8.self)))
                 }
-                let summary = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
-                let noteBytes = UnsafeBufferPointer(start: note, count: Int(sqlite3_column_bytes(row, 1)))
-                favorites.append(Favorite(clip: try decoder.decode(ClipSummary.self, from: summary),
-                                          note: String(decoding: noteBytes, as: UTF8.self)))
+                return favorites
             }
-            return favorites
         }
     }
 
     func saveFavorite(_ clip: ClipSummary) throws -> FavoriteSaveResult {
-        try execute("BEGIN IMMEDIATE")
-        do {
-            let ids = try statement("SELECT id FROM favorites", identifiers)
-            let result: FavoriteSaveResult
-            if ids.contains(clip.id) {
-                result = .alreadySaved
-            } else if ids.count >= Self.favoriteLimit {
-                result = .full
-            } else {
+        try queue.sync {
+            try transaction {
+                let ids = try statement("SELECT id FROM favorites", identifiers)
+                if ids.contains(clip.id) { return .alreadySaved }
+                if ids.count >= Self.favoriteLimit { return .full }
                 guard try statement("SELECT id FROM clips WHERE id = ?", { query in
                     try bind(clip.id, to: query, at: 1)
                     return try !identifiers(in: query).isEmpty
                 }), try file(for: clip.id).checkResourceIsReachable() else {
                     throw HistoryError(message: AppText.text("这条记录已不可用。"))
                 }
-                try statement("INSERT INTO favorites (id, added, summary) VALUES (?, ?, ?)") { query in
+                try statement("""
+                    INSERT INTO favorites (id, added, summary, sort_order)
+                    VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM favorites))
+                    """) { query in
                     try bind(clip.id, to: query, at: 1)
                     guard sqlite3_bind_double(query, 2, Date().timeIntervalSince1970) == SQLITE_OK else { throw databaseError() }
                     try encoder.encode(clip).withUnsafeBytes { buffer in
@@ -160,60 +184,130 @@ final class HistoryStore {
                     }
                     try finish(query)
                 }
-                result = .added
+                return .added
             }
-            try execute("COMMIT")
-            return result
-        } catch {
-            try? execute("ROLLBACK")
-            throw error
         }
     }
 
     func updateFavoriteNote(_ note: String, for id: String) throws {
-        try statement("UPDATE favorites SET note = ? WHERE id = ?") { query in
-            try bind(note, to: query, at: 1)
-            try bind(id, to: query, at: 2)
-            try finish(query)
+        try queue.sync {
+            try statement("UPDATE favorites SET note = ? WHERE id = ?") { query in
+                try bind(note, to: query, at: 1)
+                try bind(id, to: query, at: 2)
+                try finish(query)
+            }
         }
     }
 
-    func removeFavorite(_ id: String) throws {
-        try statement("DELETE FROM favorites WHERE id = ?") { query in
-            try bind(id, to: query, at: 1)
-            try finish(query)
+    @discardableResult
+    func reorderHistory(_ ids: [String]) throws -> [String] { try queue.sync { try reorder(ids, in: .clips) } }
+
+    @discardableResult
+    func reorderFavorites(_ ids: [String]) throws -> [String] { try queue.sync { try reorder(ids, in: .favorites) } }
+
+    func reorderAsync(_ ids: [String], favorites: Bool, completion: @escaping (Result<[String], Error>) -> Void) {
+        queue.async {
+            let result = Result { try self.reorder(ids, in: favorites ? .favorites : .clips) }
+            DispatchQueue.main.async { completion(result) }
         }
-        try removeFiles([id])
     }
 
-    func remove(_ id: String) throws {
-        try statement("DELETE FROM clips WHERE id = ?") { query in
-            try bind(id, to: query, at: 1)
-            try finish(query)
+    func waitForPendingWrites() { queue.sync {} }
+
+    private func prepareOrdering() throws {
+        try transaction {
+            for table in OrderedTable.allCases {
+                let name = table.rawValue
+                let hasOrder = try statement("PRAGMA table_info(\(name))") { query in
+                    var found = false
+                    try forEachRow(in: query) { row in
+                        if let column = sqlite3_column_text(row, 1), String(cString: column) == "sort_order" {
+                            found = true
+                        }
+                    }
+                    return found
+                }
+                if !hasOrder {
+                    try execute("""
+                        ALTER TABLE \(name) ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+                        WITH ranked AS (
+                            SELECT id, -ROW_NUMBER() OVER (ORDER BY \(table.dateOrder)) AS position FROM \(name)
+                        )
+                        UPDATE \(name) SET sort_order = (SELECT position FROM ranked WHERE ranked.id = \(name).id);
+                        """)
+                }
+                try execute("CREATE INDEX IF NOT EXISTS \(name)_by_order ON \(name)(sort_order DESC)")
+            }
         }
-        try removeFiles([id])
+    }
+
+    private func reorder(_ ids: [String], in table: OrderedTable) throws -> [String] {
+        try transaction {
+            let name = table.rawValue
+            let slots = try statement("SELECT id, sort_order FROM \(name) ORDER BY \(table.displayOrder)") { query in
+                var result: [(id: String, rank: Int64)] = []
+                try forEachRow(in: query) { row in
+                    guard let id = sqlite3_column_text(row, 0) else { throw databaseError() }
+                    result.append((String(cString: id), sqlite3_column_int64(row, 1)))
+                }
+                return result
+            }
+            let original = slots.map(\.id)
+            let ordered = ItemOrder.replacing(original, with: ids) ?? original
+            guard ordered != original else { return original }
+            // Preserve existing ranks and update only items that actually moved.
+            let normalize = Set(slots.map(\.rank)).count != slots.count
+            try statement("UPDATE \(name) SET sort_order = ? WHERE id = ?") { query in
+                for (index, id) in ordered.enumerated() where normalize || id != slots[index].id {
+                    let rank = normalize ? -Int64(index) : slots[index].rank
+                    guard sqlite3_bind_int64(query, 1, rank) == SQLITE_OK else { throw databaseError() }
+                    try bind(id, to: query, at: 2)
+                    try finish(query)
+                    guard sqlite3_reset(query) == SQLITE_OK else { throw databaseError() }
+                }
+            }
+            return ordered
+        }
+    }
+
+    func removeFavorite(_ id: String) throws { try remove(id, from: .favorites) }
+
+    func remove(_ id: String) throws { try remove(id, from: .clips) }
+
+    private func remove(_ id: String, from table: OrderedTable) throws {
+        try queue.sync {
+            try statement("DELETE FROM \(table.rawValue) WHERE id = ?") { query in
+                try bind(id, to: query, at: 1)
+                try finish(query)
+            }
+            try removeFiles([id])
+        }
     }
 
     func purge(before cutoff: Date) throws -> Set<String> {
-        let date = cutoff.timeIntervalSince1970
-        let expired = try statement("SELECT id FROM clips WHERE captured <= ?") { query in
-            guard sqlite3_bind_double(query, 1, date) == SQLITE_OK else { throw databaseError() }
-            return try identifiers(in: query)
-        }
-        if !expired.isEmpty {
-            try statement("DELETE FROM clips WHERE captured <= ?") { query in
+        try queue.sync {
+            let date = cutoff.timeIntervalSince1970
+            let expired = try statement("SELECT id FROM clips WHERE captured <= ?") { query in
                 guard sqlite3_bind_double(query, 1, date) == SQLITE_OK else { throw databaseError() }
-                try finish(query)
+                return try identifiers(in: query)
             }
-            try removeFiles(expired)
+            if !expired.isEmpty {
+                try statement("DELETE FROM clips WHERE captured <= ?") { query in
+                    guard sqlite3_bind_double(query, 1, date) == SQLITE_OK else { throw databaseError() }
+                    try finish(query)
+                }
+                try removeFiles(expired)
+            }
+            return expired
         }
-        return expired
     }
 
     func clear() throws {
-        let ids = try statement("SELECT id FROM clips", identifiers)
-        try execute("DELETE FROM clips")
-        try removeFiles(ids)
+        try queue.sync {
+            let ids = try statement("SELECT id FROM clips", identifiers)
+            try execute("DELETE FROM clips")
+            try removeFiles(ids)
+        }
     }
 
     func payloadFile(for id: String) -> URL { file(for: id) }
@@ -284,6 +378,18 @@ final class HistoryStore {
 
     private func execute(_ sql: String) throws {
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw databaseError() }
+    }
+
+    private func transaction<T>(_ action: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try action()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
     }
 
     private func finish(_ query: OpaquePointer) throws {

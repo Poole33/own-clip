@@ -95,6 +95,8 @@ func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throw
 
         try testHistory(at: work.appendingPathComponent("History"), text: text, image: image)
         try testFavorites(at: work.appendingPathComponent("Favorites"), text: text, image: image)
+        try testReordering(at: work.appendingPathComponent("Ordering"), text: text, image: image)
+        try testReorderTargets()
         try testPasteStack(text.summary(source: "Test"))
         try testStackPlainTextPreference()
         try testLanguages(text: text, image: image)
@@ -103,6 +105,7 @@ func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throw
         try testUpdate(at: work.appendingPathComponent("Update"))
         try testWindowPlacement()
         try testHistoryWheel()
+        try testCollectionScrollIndicators()
         try testClipboardMonitor()
         try testPasteService()
         try testShortcutService()

@@ -27,6 +27,18 @@ extension SmokeTests {
         try check(HistoryWheel.horizontalDistance(for: accessibilityZoom) == nil, "Control-wheel was intercepted")
     }
 
+    static func testCollectionScrollIndicators() throws {
+        let scroll = ReorderCollectionScrollView(frame: CGRect(x: 0, y: 0, width: 500, height: HistoryStripLayout.cardHeight))
+        scroll.borderType = .noBorder
+        scroll.scrollerStyle = .overlay
+        // NSCollectionView can request a horizontal scroller when its layout direction changes.
+        scroll.hasHorizontalScroller = true
+        try check(!scroll.hasHorizontalScroller, "The history strip displayed a horizontal scroller")
+        try check(scroll.contentSize.height == HistoryStripLayout.cardHeight, "The strip lost card height")
+        scroll.hasVerticalScroller = true
+        try check(scroll.hasVerticalScroller, "Vertical collections lost their scroll indicator")
+    }
+
     static func testWindowPlacement() throws {
         let stripHeight = HistoryStripLayout.panelHeight
         try check(WindowPlacement.alignedPanelHeight(stripHeight, maximum: 400, backingScale: 1) == 284,

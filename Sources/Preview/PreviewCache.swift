@@ -15,6 +15,8 @@ final class PreviewCache {
         for id in ids { cache.removeObject(forKey: id as NSString) }
     }
 
+    func cachedImage(for id: String) -> NSImage? { cache.object(forKey: id as NSString) }
+
     func image(for clip: ClipSummary, payloadFile: URL?) async -> NSImage? {
         guard clip.kind == .image || clip.kind == .video else { return nil }
         let key = clip.id as NSString

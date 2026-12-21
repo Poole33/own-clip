@@ -19,6 +19,8 @@ struct HistoryEntry: View {
         PanelStyle.text(isSelected: isSelected, secondary: true)
     }
 
+    private var displayedThumbnail: NSImage? { thumbnail ?? model.cachedThumbnail(for: clip.id) }
+
     var body: some View {
         Group {
             if horizontal { card } else { row }
@@ -45,7 +47,7 @@ struct HistoryEntry: View {
             }
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(detailColor)
-            if thumbnail != nil || clip.swatch != nil || clip.kind == .video || clip.kind == .image {
+            if displayedThumbnail != nil || clip.swatch != nil || clip.kind == .video || clip.kind == .image {
                 visual.frame(maxWidth: .infinity, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 6))
                 Text(clip.displayTitle).font(.system(size: 12, weight: .medium)).lineLimit(1)
             } else {
@@ -102,6 +104,7 @@ struct HistoryEntry: View {
                                 if !focused, model.editingFavoriteNoteID == clip.id { model.commitFavoriteNote() }
                             }
                             .task { noteFocused = true }
+                            .collectionControl()
                     } else {
                         Button { model.editFavoriteNote(clip) } label: {
                             Text(note).lineLimit(1)
@@ -109,6 +112,7 @@ struct HistoryEntry: View {
                         .buttonStyle(.plain)
                         .help(note)
                         .accessibilityHint(AppText.text("编辑备注"))
+                        .collectionControl()
                     }
                 }
                 .padding(.leading, 2)
@@ -125,7 +129,7 @@ struct HistoryEntry: View {
             Rectangle().fill(textColor.opacity(0.07))
             if let color = clip.swatch {
                 Rectangle().fill(Color(red: color.red, green: color.green, blue: color.blue, opacity: color.alpha))
-            } else if let thumbnail {
+            } else if let thumbnail = displayedThumbnail {
                 Image(nsImage: thumbnail).resizable().scaledToFit()
             } else {
                 Image(systemName: clip.kind.symbol).font(.system(size: horizontal ? 20 : 14)).foregroundStyle(detailColor)

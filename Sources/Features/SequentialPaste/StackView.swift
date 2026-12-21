@@ -42,66 +42,60 @@ struct StackView: View {
             } else {
                 let stack = model.stack
                 let nextID = stack.next?.id
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(Array(stack.entries.enumerated()), id: \.element.id) { index, entry in
-                                let isNext = entry.id == nextID
-                                let isSelected = entry.id == model.stackSelection
-                                let wasPasted = stack.pastedIDs.contains(entry.id)
-                                let isHighlighted = isSelected || (isNext && model.stackSelection == nil)
-                                HStack(spacing: 8) {
-                                    HStack(spacing: 2) {
-                                        if isNext && model.stackSelection != nil {
-                                            Image(systemName: "arrowtriangle.right.fill")
-                                                .font(.system(size: 7))
-                                                .foregroundStyle(isHighlighted ? PanelStyle.selectionText : Color.accentColor)
-                                                .accessibilityHidden(true)
-                                        }
-                                        Text("\(index + 1)").monospacedDigit()
-                                    }
-                                    .foregroundStyle(PanelStyle.text(isSelected: isHighlighted, secondary: true))
-                                    .frame(width: 26)
-                                    Image(systemName: entry.clip.kind.symbol)
-                                        .foregroundStyle(PanelStyle.text(isSelected: isHighlighted, secondary: true))
-                                    Text(entry.clip.displayTitle)
-                                        .lineLimit(1)
-                                        .foregroundStyle(PanelStyle.text(isSelected: isHighlighted, secondary: wasPasted))
-                                        .accessibilityValue(isNext ? AppText.text("下一条") : (wasPasted ? AppText.text("本轮已粘贴") : ""))
-                                    Spacer(minLength: 0)
-                                    if model.favorite(for: entry.clip.id) != nil {
-                                        Image(systemName: "bookmark.fill")
-                                            .foregroundStyle(PanelStyle.text(isSelected: isHighlighted, secondary: true))
-                                            .accessibilityLabel(AppText.text("已收藏"))
-                                    }
-                                    IconControl(symbol: "minus.circle", label: AppText.SequentialPaste.remove,
-                                                foregroundColor: PanelStyle.text(isSelected: isHighlighted, secondary: true)) {
-                                        model.removeStackEntry(entry.id)
-                                    }
-                                }
-                                .font(.system(size: 12))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(PanelStyle.background(isSelected: isHighlighted),
-                                            in: RoundedRectangle(cornerRadius: 6))
-                                .contentShape(Rectangle())
-                                .onTapGesture { model.stackSelection = entry.id }
-                                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                                .accessibilityAction(named: AppText.text("选择")) { model.stackSelection = entry.id }
-                                .id(entry.id)
+                let selection = model.stackSelection ?? nextID
+                ReorderableCollection(items: stack.entries, itemHeight: 31, spacing: 4,
+                                      insets: EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8),
+                                      selectedID: selection,
+                                      reorderRevision: model.stackReorderRevision,
+                                      onSelect: { model.stackSelection = $0 },
+                                      onClick: { entry, _ in model.stackSelection = entry.id },
+                                      onMove: model.reorderStack) { index, entry, isHighlighted in
+                    let isNext = entry.id == nextID
+                    let isSelected = entry.id == model.stackSelection
+                    let wasPasted = stack.pastedIDs.contains(entry.id)
+                    let detailColor = PanelStyle.text(isSelected: isHighlighted, secondary: true)
+                    HStack(spacing: 8) {
+                        HStack(spacing: 2) {
+                            if isNext && model.stackSelection != nil {
+                                Image(systemName: "arrowtriangle.right.fill")
+                                    .font(.system(size: 7))
+                                    .foregroundStyle(isHighlighted ? PanelStyle.selectionText : Color.accentColor)
+                                    .accessibilityHidden(true)
                             }
+                            Text("\(index + 1)").monospacedDigit()
                         }
-                        .padding(8)
+                        .foregroundStyle(detailColor)
+                        .frame(width: 26)
+                        Image(systemName: entry.clip.kind.symbol)
+                            .foregroundStyle(detailColor)
+                        Text(entry.clip.displayTitle)
+                            .lineLimit(1)
+                            .foregroundStyle(PanelStyle.text(isSelected: isHighlighted, secondary: wasPasted))
+                            .accessibilityValue(isNext ? AppText.text("下一条") : (wasPasted ? AppText.text("本轮已粘贴") : ""))
+                        Spacer(minLength: 0)
+                        if model.favorite(for: entry.clip.id) != nil {
+                            Image(systemName: "bookmark.fill")
+                                .foregroundStyle(detailColor)
+                                .accessibilityLabel(AppText.text("已收藏"))
+                        }
+                        IconControl(symbol: "minus.circle", label: AppText.SequentialPaste.remove,
+                                    foregroundColor: detailColor) {
+                            model.removeStackEntry(entry.id)
+                        }
+                        .collectionControl()
                     }
-                    .onChange(of: nextID) { _, id in
-                        if model.stackSelection == nil, let id { proxy.scrollTo(id) }
-                    }
-                    .onChange(of: model.stackSelection) { _, id in
-                        if let id = id ?? nextID { proxy.scrollTo(id) }
-                    }
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(PanelStyle.background(isSelected: isHighlighted),
+                                in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.stackSelection = entry.id }
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityAction(named: AppText.text("选择")) { model.stackSelection = entry.id }
+                    .id(entry.id)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background { NativeScrollBehavior(mode: .verticalIndicators) }
             }
             footer
         }

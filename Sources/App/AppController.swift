@@ -30,6 +30,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             }
         }
     }
+    private(set) var stackReorderRevision = 0
     @Published var stackSelection: UUID?
     @Published private(set) var stackPlainText: Bool
     @Published private(set) var collecting = false
@@ -196,6 +197,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
+        store?.waitForPendingWrites()
         contextKeys.stop()
         if let localEvents { NSEvent.removeMonitor(localEvents) }
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
@@ -439,6 +441,15 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func reverseStack() { stack.reverse() }
+
+    func reorderStack(_ ids: [UUID]) -> Bool {
+        var reordered = stack
+        guard reordered.reorder(ids) else { return false }
+        stackReorderRevision += 1
+        if stackSelection == nil { stackSelection = stack.next?.id }
+        stack = reordered
+        return true
+    }
 
     func removeStackEntry(_ id: UUID) {
         stack.removeAll { $0.id == id }
@@ -819,6 +830,34 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         } catch { reloadAfterError(error) }
     }
 
+    func reorderHistory(_ ids: [String], favorites: Bool) -> Bool {
+        guard let store, showingFavorites == favorites, editingFavoriteNoteID == nil else { return false }
+        let expected: [String]
+        if favorites {
+            guard let reordered = ItemOrder.replacing(self.favorites, with: ids, id: { $0.clip.id }) else { return false }
+            expected = reordered.map(\.clip.id)
+            self.favorites = reordered
+        } else {
+            guard let reordered = ItemOrder.replacing(history, with: ids, id: { $0.id }) else { return false }
+            expected = reordered.map(\.id)
+            history = reordered
+        }
+        store.reorderAsync(ids, favorites: favorites) { [weak self, weak store] result in
+            guard let self, let store, self.store === store else { return }
+            // A successful write confirms the UI order. Reload only when the database differs.
+            if (try? result.get()) == expected { return }
+            if case .failure(let error) = result { notice = .init(AppText.errorDescription(error)) }
+            do {
+                if favorites { self.favorites = try store.favorites() }
+                else { history = try store.history() }
+                restoreVisibleSelection()
+            } catch {
+                notice = .init(AppText.errorDescription(error))
+            }
+        }
+        return true
+    }
+
     func clearHistory() {
         do {
             try store?.clear()
@@ -943,6 +982,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     func thumbnail(for clip: ClipSummary) async -> NSImage? {
         await previewCache.image(for: clip, payloadFile: store?.payloadFile(for: clip.id))
     }
+
+    func cachedThumbnail(for id: String) -> NSImage? { previewCache.cachedImage(for: id) }
 
     func copy(_ clip: ClipSummary, plainText: Bool = false) {
         pollClipboard()

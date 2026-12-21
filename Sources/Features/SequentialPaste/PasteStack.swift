@@ -29,6 +29,14 @@ struct PasteStack {
 
     mutating func reverse() { entries.reverse() }
 
+    @discardableResult
+    mutating func reorder(_ ids: [UUID]) -> Bool {
+        guard let ordered = ItemOrder.replacing(entries, with: ids, id: { $0.id }),
+              ordered.map(\.id) != entries.map(\.id) else { return false }
+        entries = ordered
+        return true
+    }
+
     mutating func removeAll(where shouldRemove: (StackEntry) -> Bool) {
         entries.removeAll(where: shouldRemove)
         if !pastedIDs.isEmpty {

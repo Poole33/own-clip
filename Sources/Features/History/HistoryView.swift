@@ -1,7 +1,5 @@
 import SwiftUI
 
-private enum HistoryScrollEdge { case leading }
-
 struct HistoryView: View {
     private struct EntryClick {
         let id: String
@@ -130,62 +128,34 @@ struct HistoryView: View {
     }
 
     private func results(_ clips: [ClipSummary]) -> some View {
-        ScrollViewReader { reader in
-            Group {
-                if horizontal {
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 0) {
-                            Color.clear.frame(width: 18, height: 1)
-                                .id(HistoryScrollEdge.leading)
-                                .accessibilityHidden(true)
-                            ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
-                                entry(clip, index: index)
-                                    .padding(.trailing, index == clips.count - 1 ? 18 : 12)
-                            }
-                        }
-                    }
-                    .scrollIndicators(.never, axes: .horizontal)
-                    .background { NativeScrollBehavior(mode: .horizontalHistory) }
-                } else {
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 5) {
-                            ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
-                                entry(clip, index: index)
-                            }
-                        }
-                        .padding(9)
-                    }
-                    .background { NativeScrollBehavior(mode: .verticalIndicators) }
-                }
-            }
-            .onChange(of: model.selected) { _, selected in
-                if horizontal && selected == clips.first?.id {
-                    reader.scrollTo(HistoryScrollEdge.leading, anchor: .leading)
-                } else if let selected {
-                    reader.scrollTo(selected)
-                }
-            }
-            .onAppear { scrollToStart(reader, first: clips.first?.id) }
-            .onChange(of: model.historyPresentation) { _, _ in
-                scrollToStart(reader, first: clips.first?.id)
-            }
+        let favorites = model.showingFavorites
+        let onMove: ([String]) -> Bool = { ids in
+            lastClick = nil
+            return model.reorderHistory(ids, favorites: favorites)
+        }
+        return ReorderableCollection(items: clips, axis: horizontal ? .horizontal : .vertical,
+                                     itemHeight: horizontal ? HistoryStripLayout.cardHeight : 44,
+                                     spacing: horizontal ? 12 : 5,
+                                     insets: horizontal ? EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18)
+                                                        : EdgeInsets(top: 9, leading: 9, bottom: 9, trailing: 9),
+                                     isEnabled: model.editingFavoriteNoteID == nil,
+                                     selectedID: model.selected,
+                                     scrollReset: model.historyPresentation,
+                                     onSelect: { id in
+                                         if model.editingFavoriteNoteID == nil, model.selected != id { model.selected = id }
+                                     }, onClick: { clip, location in
+                                         clickEntry(clip, at: location)
+                                     }, onMove: onMove) { index, clip, isSelected in
+            entry(clip, index: index, isSelected: isSelected)
         }
         .frame(height: horizontal ? HistoryStripLayout.cardHeight : nil)
         .frame(maxHeight: horizontal ? nil : .infinity)
     }
 
-    private func scrollToStart(_ reader: ScrollViewProxy, first: String?) {
-        if horizontal {
-            reader.scrollTo(HistoryScrollEdge.leading, anchor: .leading)
-        } else if let first {
-            reader.scrollTo(first, anchor: .top)
-        }
-    }
-
-    private func entry(_ clip: ClipSummary, index: Int) -> some View {
+    private func entry(_ clip: ClipSummary, index: Int, isSelected: Bool) -> some View {
         let favorite = model.favorite(for: clip.id)
         return HistoryEntry(model: model, clip: clip, favorite: favorite, shortcut: model.shortcutForQuickItem(at: index),
-                     isSelected: model.selected == clip.id, horizontal: horizontal)
+                     isSelected: isSelected, horizontal: horizontal)
             .id(clip.id)
             .onTapGesture(coordinateSpace: .global) { location in
                 clickEntry(clip, at: location)
@@ -207,7 +177,7 @@ struct HistoryView: View {
                     Button(AppText.text("删除记录"), role: .destructive) { model.removeHistory(clip) }
                 }
             }
-            .accessibilityAddTraits(model.selected == clip.id ? [.isSelected] : [])
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             .accessibilityAction(named: AppText.text("粘贴")) { model.paste(clip) }
     }
 
